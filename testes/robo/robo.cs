@@ -54,7 +54,24 @@ public class EntryPoint {
   object Def(OFXParameter p){ try{ return p.Definition; }catch{ return null; } }
   void PC(OFXParameter p){ try{ p.ParameterChanged(); }catch(NullReferenceException){ } }
   void Ve(double s){ v.Transport.CursorPosition=Timecode.FromSeconds(s); v.UpdateUI(); Espera(45); }
-  bool leve=false;
+  bool leve=false,calma=false,so2=false;
+  // --- avisos do VEGAS: le o texto, anota e aperta OK, para o robo nao ficar preso
+  delegate bool EP(IntPtr h,IntPtr l);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EnumWindows(EP p,IntPtr l);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h,EP p,IntPtr l);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
+  [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder s,int n);
+  [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetWindowText(IntPtr h,System.Text.StringBuilder s,int n);
+  void Avisos(){ uint eu=(uint)System.Diagnostics.Process.GetCurrentProcess().Id; var t=new Thread(delegate(){ while(true){ Thread.Sleep(1500); try{ var o=new List<IntPtr>();
+      EnumWindows(delegate(IntPtr h,IntPtr l){ uint p; GetWindowThreadProcessId(h,out p); var c=new System.Text.StringBuilder(64); GetClassName(h,c,64); if(p==eu&&IsWindowVisible(h)&&c.ToString()=="#32770") o.Add(h); return true; },IntPtr.Zero);
+      foreach(var h in o){ string x=""; bool ok=false; EnumChildWindows(h,delegate(IntPtr f,IntPtr l){ var c=new System.Text.StringBuilder(64); var w=new System.Text.StringBuilder(400); GetClassName(f,c,64); GetWindowText(f,w,400); if(c.ToString()=="Static"&&w.Length>3) x+=" "+w; if(c.ToString()=="Button"&&w.ToString()=="OK") ok=true; return true; },IntPtr.Zero);
+        if(!ok||x=="") continue; L("res.txt","AVISO|"+passo+"|"+x.Replace("\r"," ").Replace("\n"," ").Trim()); PostMessage(h,0x111,(IntPtr)1,IntPtr.Zero); } }catch(Exception){} } }); t.IsBackground=true; t.Start(); }
+  void TocaMede(string q,double s){ P("tenta "+q); string e=""; try{ v.Transport.CursorPosition=Timecode.FromSeconds(s); v.Transport.Play(); }catch(Exception x){ e=" erro "+x.GetType().Name; } Espera(1500); bool on=false; try{ on=v.Transport.IsPlaying; }catch(Exception){} L("tocar.txt",q+"|"+(on?"tocou":"NAO tocou")+e); try{ v.Transport.Stop(); }catch(Exception){} Espera(600); }
+  void Tocar(PlugInNode n){ Monta(); Ve(1); TocaMede("sem efeito",.5); var f=new Effect(n); e1.Effects.Add(f); Ve(1); Espera(4000); TocaMede("com o efeito, sem mexer",.5);
+    int c=0; foreach(int alvo in new[]{1,3,8,20}){ while(c<alvo){ foreach(OFXParameter p in f.OFXEffect.Parameters){ if(c>=alvo) break; try{ if(p is OFXDoubleParameter){ var d=(OFXDoubleParameter)p; d.Value=d.Value==0?0.3:d.Value*.8; } else if(p is OFXBooleanParameter){ var d=(OFXBooleanParameter)p; d.Value=!d.Value; } else continue; P("mexe "+p.Name); PC(p); Ve(1+(c%7)*.03); c++; }catch(Exception){} } } TocaMede("depois de "+alvo+" mudanças",.5); Espera(6000); TocaMede("depois de "+alvo+" mudanças e 6 s",.5); }
+    e1.Effects.Clear(); Ve(1); TocaMede("efeito removido",.5); Espera(5000); TocaMede("efeito removido e 5 s",.5); v.NewProject(false,false); Espera(1000); Monta(); Ve(1); TocaMede("projeto novo",.5); }
   void Controles(string k,PlugInNode n,int i){ string tipo=k.Split('|')[0]; if(tipo=="audio") return; Monta(); double s=1; Effect f;
     if(tipo=="transicao"){ e2.FadeIn.Length=Timecode.FromSeconds(2); f=new Effect(n); e2.FadeIn.Transition=f; s=4; }
     else if(tipo=="video"){ f=new Effect(n); e1.Effects.Add(f); }
@@ -71,7 +88,8 @@ public class EntryPoint {
         else if(p is OFXDouble3DParameter){ P("controle "+nome); var x=((OFXDouble3DParameter)p).Value; x.X+=.2; x.Y+=.2; ((OFXDouble3DParameter)p).Value=x; PC(p); Ve(s+(foto++%7)*.03); }
         else continue; q++; if(q%8==1&&q<60) F2(nm+"_c"+q,s);
       }catch(Exception x){ L("notas.txt",k+"|"+passo+" ["+nome+"]|"+x.GetType().Name+" "+x.Message.Replace("\r","").Replace("\n"," ")); } }
-    F2(nm+"_cz",s); Toca("toca",s,400); L("notas.txt",k+"|controles "+q); }
+    F2(nm+"_cz",s); if(calma){ P("espera 20 s"); Espera(20000); } Toca("toca",s,400); L("notas.txt",k+"|controles "+q);
+    if(so2){ for(int vz=1;vz<4;vz++) TocaMede("de novo, vez "+vz,.5); e1.Effects.Clear(); Ve(1); TocaMede("efeito removido",.5); v.NewProject(false,false); Espera(800); Monta(); Ve(1); TocaMede("projeto novo",.5); } }
   // --- tudo junto, editando com o video tocando
   void Mistura(int sem,Dictionary<string,PlugInNode> d,List<string> o){
     var r=new Random(sem); var T=new List<PlugInNode>(); var V=new List<PlugInNode>(); var A=new List<PlugInNode>(); var G=new List<PlugInNode>();
@@ -110,7 +128,7 @@ public class EntryPoint {
     for(int i=0;i<20;i++){ e1.Split(Timecode.FromSeconds(1)); Ver(1.2); vt.Events.RemoveAt(1); e1.Length=Timecode.FromSeconds(4); Ver(1); } G("cortar e apagar x20");
     for(int i=0;i<20;i++){ var md=new Media(d[o.Find(x=>x.StartsWith("gerador"))]); var e=vt.AddVideoEvent(Timecode.FromSeconds(9),Timecode.FromSeconds(2)); e.AddTake(md.GetVideoStreamByIndex(0)); Ver(9.5); vt.Events.Remove(e); } G("gerador x20");
     v.NewProject(false,false); G("projeto novo"); }
-  public void FromVegas(Vegas vegas){ v=vegas; string modo=File.ReadAllText(B+@"..\modo.txt").Trim(); try{
+  public void FromVegas(Vegas vegas){ v=vegas; string modo=File.ReadAllText(B+@"..\modo.txt").Trim(); Avisos(); try{
       Espera(1500); P("lista"); var d=new Dictionary<string,PlugInNode>(); var o=new List<string>();
       Anda(v.Transitions,"transicao",d,o,0); Anda(v.VideoFX,"video",d,o,0); Anda(v.Generators,"gerador",d,o,0); Anda(v.AudioFX,"audio",d,o,0);
       var feito=new HashSet<string>(); if(File.Exists(B+"res.txt")) foreach(var l in File.ReadAllLines(B+"res.txt")) if(l.StartsWith("INI|")) feito.Add(l.Substring(4));
@@ -121,9 +139,9 @@ public class EntryPoint {
         L("res.txt","FIM"); v.Exit(); return; }
       if(modo=="vaza"){ Vaza(d,o); L("res.txt","FIM"); v.Exit(); return; }
       if(modo=="cena"){ Monta(); e2.FadeIn.Length=Timecode.FromSeconds(2); foreach(var k in o) if(d[k].Name=="Barn Door"||d[k].UniqueID.EndsWith("barndoor}")){ e2.FadeIn.Transition=new Effect(d[k]); break; } v.Transport.CursorPosition=Timecode.FromSeconds(4); v.UpdateUI(); L("res.txt","CENA"); return; }
-      if(modo=="prova"||modo.StartsWith("so ")||modo.StartsWith("leve ")){ Monta(); F2("base_1",1); e2.FadeIn.Length=Timecode.FromSeconds(2); F2("base_37",3.7); F2("base_43",4.3); Som("base"); }
-      leve=modo.StartsWith("leve "); string so=modo.StartsWith("so ")?modo.Substring(3):leve?modo.Substring(5):null; foreach(var k in fila){ if(so!=null&&(!d.ContainsKey(k)||d[k].Name!=so)) continue; if(feito.Contains(k)|| (modo=="controles"&&d.ContainsKey(k)&&(d[k].Name=="AI Z-Depth"||d[k].Name=="AI Smart Mask 2.0"||!d[k].IsOFX))) continue; L("res.txt","INI|"+k); var t=DateTime.Now; P("== "+k+(d.ContainsKey(k)?" "+d[k].Name:""));
-        try{ if(modo=="prova") Prova(k,d[k],o.IndexOf(k)); else if(modo=="controles"||so!=null) Controles(k,d[k],o.IndexOf(k)); else if(modo=="todos") Testa(k.Split('|')[0],d[k]); else Mistura(int.Parse(k.Split('|')[1]),d,o); L("res.txt","OK|"+k+"|"+(int)(DateTime.Now-t).TotalMilliseconds); }
+      if(modo=="prova"||modo.StartsWith("so ")||modo.StartsWith("leve ")||modo.StartsWith("calma ")){ Monta(); F2("base_1",1); e2.FadeIn.Length=Timecode.FromSeconds(2); F2("base_37",3.7); F2("base_43",4.3); Som("base"); }
+      so2=modo.StartsWith("so ")||modo.StartsWith("calma "); leve=modo.StartsWith("leve "); calma=modo.StartsWith("calma "); string so=modo.StartsWith("so ")?modo.Substring(3):leve?modo.Substring(5):calma?modo.Substring(6):modo.StartsWith("tocar ")?modo.Substring(6):null; foreach(var k in fila){ if(so!=null&&(!d.ContainsKey(k)||d[k].Name!=so)) continue; if(feito.Contains(k)|| (modo=="controles"&&d.ContainsKey(k)&&(d[k].Name=="AI Z-Depth"||d[k].Name=="AI Smart Mask 2.0"||!d[k].IsOFX))) continue; L("res.txt","INI|"+k); var t=DateTime.Now; P("== "+k+(d.ContainsKey(k)?" "+d[k].Name:""));
+        try{ if(modo=="prova") Prova(k,d[k],o.IndexOf(k)); else if(modo.StartsWith("tocar ")) Tocar(d[k]); else if(modo=="controles"||so!=null) Controles(k,d[k],o.IndexOf(k)); else if(modo=="todos") Testa(k.Split('|')[0],d[k]); else Mistura(int.Parse(k.Split('|')[1]),d,o); L("res.txt","OK|"+k+"|"+(int)(DateTime.Now-t).TotalMilliseconds); }
         catch(Exception x){ L("res.txt","ERRO|"+k+"|"+passo+"|"+x.GetType().Name+": "+x.Message.Replace("\r","").Replace("\n"," ")); } }
       L("res.txt","FIM"); }catch(Exception x){ L("res.txt","GERAL|"+passo+"|"+x.ToString().Replace("\r","").Replace("\n"," ")); }
     try{ v.Project.Tracks.Clear(); v.NewProject(false,false);}catch{} P("sair"); var prin=Thread.CurrentThread; var tv=new Thread(delegate(){ for(int i=0;i<3;i++){ Thread.Sleep(7000); try{ prin.Suspend(); System.Diagnostics.StackTrace st=null; try{ st=new System.Diagnostics.StackTrace(prin,false); }finally{ prin.Resume(); } L("saida-presa.txt",DateTime.Now+"\n"+st); }catch(Exception x){ L("saida-presa.txt",x.Message); } } }); tv.IsBackground=true; tv.Start(); v.Exit(); }

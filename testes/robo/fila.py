@@ -155,8 +155,8 @@ def main(plano):
     sh('notify-send','-h','boolean:suppress-sound:true','Testes do VEGAS',E['situacao'])
 if __name__=='__main__':
     p=' '.join(sys.argv[1:]) or 'completo'
-    if p not in PLANOS:   # 'so NOME' ou 'so NOME xN' repete um efeito
-        m=re.match(r'so (.+?)(?: x(\d+))?$',p)
+    if p not in PLANOS:   # so|leve|calma NOME [xN]: um efeito só; leve pula a precisão alta, calma espera 20 s antes de tocar
+        m=re.match(r'(so|leve|calma|tocar) (.+?)(?: x(\d+))?$',p)
         if not m: sys.exit('plano desconhecido: '+p)
-        PLANOS[p]=[(f'{m[1]} {i+1}','so '+m[1],115) for i in range(int(m[2] or 1))]
+        PLANOS[p]=[(f'{m[2]} {i+1}',m[1]+' '+m[2],115) for i in range(int(m[3] or 1))]
     main(p)

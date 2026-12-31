@@ -30,7 +30,7 @@ Bazzite, KDE, GeForce RTX 3060 de 12 GB, em uma cópia do programa.
 ## Problemas conhecidos
 
 - O AI Smart Mask na precisão alta pode fechar o VEGAS. Ele pede cerca de 8 GB da placa de vídeo. Acontece também sem estes consertos.
-- Tocar o vídeo logo depois de mexer no AI Z-Depth pode mostrar um aviso de erro. O programa não trava.
+- No teste automático, o VEGAS às vezes fica com a saída de som fechada e recusa tocar, com um aviso de erro. Acontece igual sem estes consertos. A causa ainda não foi encontrada.
 - A proteção contra a imagem vazia não chegou a ser acionada nos testes, embora a queda não tenha voltado.
 - Ainda não há instalador para outros computadores. Os ajustes de assinatura (`wintrust`), .NET 4.8 e NVDEC usados nesta máquina ainda não estão documentados aqui.
 
