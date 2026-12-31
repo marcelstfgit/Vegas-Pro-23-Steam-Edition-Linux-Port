@@ -1,0 +1,4 @@
+#!/usr/bin/bash
+# amostra a cada segundo: passo, placa %, CPU da copia e os 3 fios mais ocupados -> saida/uso.txt
+cd ~/.local/state/vegas23/mesa; while P=$(pgrep -f '^./vegas230.exe' | head -1); [ -n "$P" ]; do
+ echo "$(date +%T) placa $(nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader,nounits | tr -d ' ') | $(top -H -b -n1 -d0.5 -p $P | awk 'NR>7 && n<4 {printf "%s:%s%% ", $1"/"$12, $9; n++}') | $(tail -1 saida/passos.txt | cut -c1-70)" >> saida/uso.txt; sleep .7; done

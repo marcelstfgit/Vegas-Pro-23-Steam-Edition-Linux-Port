@@ -1,0 +1,6 @@
+#!/usr/bin/bash
+# pilha ARQUIVO : grava as pilhas de todos os fios da copia
+cd ~/.local/state/vegas23/mesa; . ./amb; export WAYLAND_DISPLAY= DISPLAY PROTON_LOG=0 WINEDEBUG=-all
+C=../ensaio/pfx/drive_c/dbg.txt; printf 'info proc\nquit\n' > $C
+I=$(timeout 12 ./roda runinprefix winedbg --file 'C:\dbg.txt' 2>/dev/null | grep -i vegas230 | grep -oE '[0-9a-f]{8}' | head -1)
+printf "attach 0x$I\nbt all\ndetach\nquit\n" > $C; timeout 45 ./roda runinprefix winedbg --file 'C:\dbg.txt' 2>/dev/null > "$1"

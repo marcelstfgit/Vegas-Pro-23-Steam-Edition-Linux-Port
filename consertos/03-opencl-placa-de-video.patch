@@ -1,0 +1,850 @@
+diff --git a/dlls/opencl/d3d11_interop.h b/dlls/opencl/d3d11_interop.h
+new file mode 100644
+index 0000000..8614552
+--- /dev/null
++++ b/dlls/opencl/d3d11_interop.h
+@@ -0,0 +1,225 @@
++/* cl_khr_d3d11_sharing emulated with staging copies: OpenCL work still runs on
++ * the GPU, only the hand-over of each texture or buffer goes through memory. */
++
++#define CL_CONTEXT_D3D11_DEVICE_KHR 0x401D
++#define CL_CONTEXT_INTEROP_USER_SYNC_KHR 0x1085
++#define CL_INVALID_D3D11_RESOURCE_KHR -1007
++#define CL_D3D11_RESOURCE_NOT_ACQUIRED_KHR -1009
++
++cl_int WINAPI clGetDeviceIDs( cl_platform_id platform, cl_device_type device_type, cl_uint num_entries, cl_device_id* devices, cl_uint* num_devices );
++cl_mem WINAPI clCreateImage2D( cl_context context, cl_mem_flags flags, const cl_image_format* image_format, size_t image_width, size_t image_height, size_t image_row_pitch, void* host_ptr, cl_int* errcode_ret );
++cl_mem WINAPI clCreateBuffer( cl_context context, cl_mem_flags flags, size_t size, void* host_ptr, cl_int* errcode_ret );
++cl_int WINAPI clEnqueueWriteImage( cl_command_queue command_queue, cl_mem image, cl_bool blocking_write, const size_t* origin, const size_t* region, size_t input_row_pitch, size_t input_slice_pitch, const void* ptr, cl_uint num_events_in_wait_list, const cl_event* event_wait_list, cl_event* event );
++cl_int WINAPI clEnqueueReadImage( cl_command_queue command_queue, cl_mem image, cl_bool blocking_read, const size_t* origin, const size_t* region, size_t row_pitch, size_t slice_pitch, void* ptr, cl_uint num_events_in_wait_list, const cl_event* event_wait_list, cl_event* event );
++cl_int WINAPI clEnqueueWriteBuffer( cl_command_queue command_queue, cl_mem buffer, cl_bool blocking_write, size_t offset, size_t size, const void* ptr, cl_uint num_events_in_wait_list, const cl_event* event_wait_list, cl_event* event );
++cl_int WINAPI clEnqueueReadBuffer( cl_command_queue command_queue, cl_mem buffer, cl_bool blocking_read, size_t offset, size_t size, void* ptr, cl_uint num_events_in_wait_list, const cl_event* event_wait_list, cl_event* event );
++cl_int WINAPI clEnqueueMarkerWithWaitList( cl_command_queue command_queue, cl_uint num_events_in_wait_list, const cl_event* event_wait_list, cl_event* event );
++cl_int WINAPI clGetMemObjectInfo( cl_mem memobj, cl_mem_info param_name, size_t param_value_size, void* param_value, size_t* param_value_size_ret );
++
++struct shared
++{
++    struct shared *next;
++    cl_mem mem;
++    cl_mem_flags flags;
++    ID3D11Resource *res, *staging;
++    ID3D11DeviceContext *ctx;
++    UINT sub, width, height;    /* height 0 for buffers, width is then the size */
++};
++
++static struct shared *shared_list;
++static CRITICAL_SECTION shared_cs = { NULL, -1, 0, 0, 0, 0 };
++
++static const struct { DXGI_FORMAT dxgi; cl_uint order, type; } formats[] =
++{
++    { DXGI_FORMAT_R32G32B32A32_FLOAT, CL_RGBA, CL_FLOAT },
++    { DXGI_FORMAT_R32G32B32A32_TYPELESS, CL_RGBA, CL_FLOAT },
++    { DXGI_FORMAT_R16G16B16A16_FLOAT, CL_RGBA, CL_HALF_FLOAT },
++    { DXGI_FORMAT_R16G16B16A16_TYPELESS, CL_RGBA, CL_HALF_FLOAT },
++    { DXGI_FORMAT_R16G16B16A16_UNORM, CL_RGBA, CL_UNORM_INT16 },
++    { DXGI_FORMAT_R8G8B8A8_UNORM, CL_RGBA, CL_UNORM_INT8 },
++    { DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, CL_RGBA, CL_UNORM_INT8 },
++    { DXGI_FORMAT_R8G8B8A8_TYPELESS, CL_RGBA, CL_UNORM_INT8 },
++    { DXGI_FORMAT_B8G8R8A8_UNORM, CL_BGRA, CL_UNORM_INT8 },
++    { DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, CL_BGRA, CL_UNORM_INT8 },
++    { DXGI_FORMAT_B8G8R8A8_TYPELESS, CL_BGRA, CL_UNORM_INT8 },
++    { DXGI_FORMAT_R32_FLOAT, CL_R, CL_FLOAT },
++    { DXGI_FORMAT_R16_FLOAT, CL_R, CL_HALF_FLOAT },
++    { DXGI_FORMAT_R16_UNORM, CL_R, CL_UNORM_INT16 },
++    { DXGI_FORMAT_R8_UNORM, CL_R, CL_UNORM_INT8 },
++    { DXGI_FORMAT_R16G16_UNORM, 0x10B2 /* CL_RG */, CL_UNORM_INT16 },
++    { DXGI_FORMAT_R8G8_UNORM, 0x10B2 /* CL_RG */, CL_UNORM_INT8 },
++};
++
++static cl_int WINAPI clGetDeviceIDsFromD3D11KHR( cl_platform_id platform, cl_uint source, void *object, cl_uint set,
++                                                 cl_uint num_entries, cl_device_id *devices, cl_uint *num_devices )
++{
++    TRACE( "(%p, %#x, %p, %#x, %u, %p, %p)\n", platform, source, object, set, num_entries, devices, num_devices );
++    return clGetDeviceIDs( platform, 1 << 2 /* CL_DEVICE_TYPE_GPU */, num_entries, devices, num_devices );
++}
++
++static struct shared *add_shared( cl_mem mem, cl_mem_flags flags, ID3D11Resource *res, ID3D11Resource *staging,
++                                  ID3D11Device *device, UINT sub, UINT width, UINT height )
++{
++    struct shared *s = calloc( 1, sizeof(*s) );
++    ID3D10Multithread *mt;
++
++    s->mem = mem; s->flags = flags; s->res = res; s->staging = staging; s->sub = sub; s->width = width; s->height = height;
++    ID3D11Resource_AddRef( res );
++    ID3D11Device_GetImmediateContext( device, &s->ctx );
++    if (SUCCEEDED( ID3D11DeviceContext_QueryInterface( s->ctx, &IID_ID3D10Multithread, (void **)&mt ) ))
++    {
++        ID3D10Multithread_SetMultithreadProtected( mt, TRUE );
++        ID3D10Multithread_Release( mt );
++    }
++    EnterCriticalSection( &shared_cs );
++    s->next = shared_list; shared_list = s;
++    LeaveCriticalSection( &shared_cs );
++    return s;
++}
++
++static cl_mem WINAPI clCreateFromD3D11Texture2DKHR( cl_context context, cl_mem_flags flags, ID3D11Texture2D *tex, UINT sub, cl_int *errcode_ret )
++{
++    D3D11_TEXTURE2D_DESC desc;
++    ID3D11Texture2D *staging = NULL;
++    ID3D11Device *device;
++    cl_image_format format;
++    cl_int err = CL_SUCCESS;
++    cl_mem mem = NULL;
++    unsigned int i, level;
++
++    ID3D11Texture2D_GetDesc( tex, &desc );
++    TRACE( "(%p, %#x, %p, %u) %ux%u format %u usage %u bind %#x misc %#x\n", context, (int)flags, tex, sub, desc.Width, desc.Height,
++           desc.Format, desc.Usage, desc.BindFlags, desc.MiscFlags );
++    for (i = 0; i < ARRAY_SIZE(formats); i++) if (formats[i].dxgi == desc.Format) break;
++    if (i == ARRAY_SIZE(formats) || desc.SampleDesc.Count > 1)
++    {
++        FIXME( "format %u, %u samples not supported\n", desc.Format, desc.SampleDesc.Count );
++        if (errcode_ret) *errcode_ret = CL_INVALID_IMAGE_FORMAT_DESCRIPTOR;
++        return NULL;
++    }
++    format.image_channel_order = formats[i].order;
++    format.image_channel_data_type = formats[i].type;
++    level = sub % desc.MipLevels;
++    desc.Width = max( 1, desc.Width >> level ); desc.Height = max( 1, desc.Height >> level );
++    desc.MipLevels = desc.ArraySize = 1;
++    desc.Usage = D3D11_USAGE_STAGING; desc.BindFlags = 0; desc.MiscFlags = 0;
++    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE;
++    ID3D11Texture2D_GetDevice( tex, &device );
++    if (FAILED( ID3D11Device_CreateTexture2D( device, &desc, NULL, &staging ) )) err = CL_INVALID_D3D11_RESOURCE_KHR;
++    else if ((mem = clCreateImage2D( context, flags & 7, &format, desc.Width, desc.Height, 0, NULL, &err )) && !err)
++        add_shared( mem, flags, (ID3D11Resource *)tex, (ID3D11Resource *)staging, device, sub, desc.Width, desc.Height );
++    else
++    {
++        WARN( "image creation failed, error %d\n", err );
++        ID3D11Texture2D_Release( staging );
++        mem = NULL;
++    }
++    ID3D11Device_Release( device );
++    if (errcode_ret) *errcode_ret = err;
++    return mem;
++}
++
++static cl_mem WINAPI clCreateFromD3D11BufferKHR( cl_context context, cl_mem_flags flags, ID3D11Buffer *buf, cl_int *errcode_ret )
++{
++    D3D11_BUFFER_DESC desc;
++    ID3D11Buffer *staging = NULL;
++    ID3D11Device *device;
++    cl_int err = CL_SUCCESS;
++    cl_mem mem = NULL;
++
++    ID3D11Buffer_GetDesc( buf, &desc );
++    TRACE( "(%p, %#x, %p) size %u\n", context, (int)flags, buf, desc.ByteWidth );
++    desc.Usage = D3D11_USAGE_STAGING; desc.BindFlags = 0; desc.MiscFlags = 0; desc.StructureByteStride = 0;
++    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE;
++    ID3D11Buffer_GetDevice( buf, &device );
++    if (FAILED( ID3D11Device_CreateBuffer( device, &desc, NULL, &staging ) )) err = CL_INVALID_D3D11_RESOURCE_KHR;
++    else if ((mem = clCreateBuffer( context, flags & 7, desc.ByteWidth, NULL, &err )) && !err)
++        add_shared( mem, flags, (ID3D11Resource *)buf, (ID3D11Resource *)staging, device, 0, desc.ByteWidth, 0 );
++    else
++    {
++        ID3D11Buffer_Release( staging );
++        mem = NULL;
++    }
++    ID3D11Device_Release( device );
++    if (errcode_ret) *errcode_ret = err;
++    return mem;
++}
++
++static cl_mem WINAPI clCreateFromD3D11Texture3DKHR( cl_context context, cl_mem_flags flags, void *tex, UINT sub, cl_int *errcode_ret )
++{
++    FIXME( "3D textures not supported\n" );
++    if (errcode_ret) *errcode_ret = CL_INVALID_D3D11_RESOURCE_KHR;
++    return NULL;
++}
++
++static cl_int transfer( cl_command_queue queue, cl_uint count, const cl_mem *objects, BOOL acquire,
++                        cl_uint wait_count, const cl_event *wait_list, cl_event *event )
++{
++    cl_int err = CL_SUCCESS;
++    cl_uint i;
++
++    for (i = 0; i < count && !err; i++)
++    {
++        D3D11_MAPPED_SUBRESOURCE map;
++        struct shared *s;
++        size_t origin[3] = {0}, region[3];
++
++        EnterCriticalSection( &shared_cs );
++        for (s = shared_list; s; s = s->next) if (s->mem == objects[i]) break;
++        LeaveCriticalSection( &shared_cs );
++        if (!s) return CL_INVALID_MEM_OBJECT;
++        /* bits 1 and 2 are write only and read only */
++        if (acquire ? (s->flags & CL_MEM_WRITE_ONLY) : (s->flags & CL_MEM_READ_ONLY)) continue;
++
++        if (acquire) ID3D11DeviceContext_CopySubresourceRegion( s->ctx, s->staging, 0, 0, 0, 0, s->res, s->sub, NULL );
++        if (FAILED( ID3D11DeviceContext_Map( s->ctx, s->staging, 0, acquire ? D3D11_MAP_READ : D3D11_MAP_WRITE, 0, &map ) ))
++            return CL_INVALID_D3D11_RESOURCE_KHR;
++        region[0] = s->width; region[1] = s->height; region[2] = 1;
++        if (s->height && acquire)
++            err = clEnqueueWriteImage( queue, s->mem, TRUE, origin, region, map.RowPitch, 0, map.pData, wait_count, wait_list, NULL );
++        else if (s->height)
++            err = clEnqueueReadImage( queue, s->mem, TRUE, origin, region, map.RowPitch, 0, map.pData, wait_count, wait_list, NULL );
++        else if (acquire)
++            err = clEnqueueWriteBuffer( queue, s->mem, TRUE, 0, s->width, map.pData, wait_count, wait_list, NULL );
++        else
++            err = clEnqueueReadBuffer( queue, s->mem, TRUE, 0, s->width, map.pData, wait_count, wait_list, NULL );
++        ID3D11DeviceContext_Unmap( s->ctx, s->staging, 0 );
++        if (!acquire && !err) ID3D11DeviceContext_CopySubresourceRegion( s->ctx, s->res, s->sub, 0, 0, 0, s->staging, 0, NULL );
++    }
++    if (err) WARN( "acquire %d failed, error %d\n", acquire, err );
++    if (!err && event) err = clEnqueueMarkerWithWaitList( queue, wait_count, wait_list, event );
++    return err;
++}
++
++static cl_int WINAPI clEnqueueAcquireD3D11ObjectsKHR( cl_command_queue queue, cl_uint count, const cl_mem *objects,
++                                                      cl_uint wait_count, const cl_event *wait_list, cl_event *event )
++{
++    return transfer( queue, count, objects, TRUE, wait_count, wait_list, event );
++}
++
++static cl_int WINAPI clEnqueueReleaseD3D11ObjectsKHR( cl_command_queue queue, cl_uint count, const cl_mem *objects,
++                                                      cl_uint wait_count, const cl_event *wait_list, cl_event *event )
++{
++    return transfer( queue, count, objects, FALSE, wait_count, wait_list, event );
++}
++
++void d3d11_forget( cl_mem mem )
++{
++    struct shared **p, *s = NULL;
++    cl_uint refs = 0;
++
++    if (!shared_list) return;
++    EnterCriticalSection( &shared_cs );
++    for (p = &shared_list; *p; p = &(*p)->next) if ((*p)->mem == mem) break;
++    if (*p && !clGetMemObjectInfo( mem, CL_MEM_REFERENCE_COUNT, sizeof(refs), &refs, NULL ) && refs == 1)
++    {
++        s = *p;
++        *p = s->next;
++    }
++    LeaveCriticalSection( &shared_cs );
++    if (!s) return;
++    ID3D11Resource_Release( s->res );
++    ID3D11Resource_Release( s->staging );
++    ID3D11DeviceContext_Release( s->ctx );
++    free( s );
++}
+diff --git a/dlls/opencl/pe_thunks.c b/dlls/opencl/pe_thunks.c
+index f34826e..a0d1f68 100644
+--- a/dlls/opencl/pe_thunks.c
++++ b/dlls/opencl/pe_thunks.c
+@@ -10,7 +10,11 @@ cl_int WINAPI clBuildProgram( cl_program program, cl_uint num_devices, const cl_
+ {
+     struct clBuildProgram_params params = { program, num_devices, device_list, options, pfn_notify, user_data };
+     TRACE( "(%p, %u, %p, %p, %p, %p)\n", program, num_devices, device_list, options, pfn_notify, user_data );
+-    return OPENCL_CALL( clBuildProgram, &params );
++    {
++        cl_int ret = OPENCL_CALL( clBuildProgram, &params );
++        if (pfn_notify) pfn_notify( program, user_data );
++        return ret;
++    }
+ }
+ 
+ cl_int WINAPI clCompileProgram( cl_program program, cl_uint num_devices, const cl_device_id* device_list, const char* options, cl_uint num_input_headers, const cl_program* input_headers, const char** header_include_names, void (WINAPI* pfn_notify)(cl_program program, void* user_data), void* user_data )
+@@ -502,10 +506,13 @@ cl_int WINAPI clReleaseKernel( cl_kernel kernel )
+     return OPENCL_CALL( clReleaseKernel, &params );
+ }
+ 
++extern void d3d11_forget( cl_mem mem );
++
+ cl_int WINAPI clReleaseMemObject( cl_mem memobj )
+ {
+     struct clReleaseMemObject_params params = { memobj };
+     TRACE( "(%p)\n", memobj );
++    d3d11_forget( memobj );
+     return OPENCL_CALL( clReleaseMemObject, &params );
+ }
+ 
+@@ -579,13 +586,6 @@ cl_int WINAPI clRetainSampler( cl_sampler sampler )
+     return OPENCL_CALL( clRetainSampler, &params );
+ }
+ 
+-cl_int WINAPI clSetEventCallback( cl_event event, cl_int command_exec_callback_type, void (WINAPI* pfn_notify)(cl_event event, cl_int event_command_status, void *user_data), void* user_data )
+-{
+-    struct clSetEventCallback_params params = { event, command_exec_callback_type, pfn_notify, user_data };
+-    TRACE( "(%p, %d, %p, %p)\n", event, command_exec_callback_type, pfn_notify, user_data );
+-    return OPENCL_CALL( clSetEventCallback, &params );
+-}
+-
+ cl_int WINAPI clSetKernelArg( cl_kernel kernel, cl_uint arg_index, size_t arg_size, const void* arg_value )
+ {
+     struct clSetKernelArg_params params = { kernel, arg_index, arg_size, arg_value };
+@@ -655,7 +655,6 @@ BOOL extension_is_supported( const char *name, size_t len )
+         "cl_khr_egl_event",
+         "cl_khr_egl_image",
+         "cl_khr_gl_event",
+-        "cl_khr_gl_sharing",
+         "cl_khr_icd",
+         "cl_khr_il_program",
+         "cl_khr_subgroups",
+diff --git a/dlls/opencl/pe_wrappers.c b/dlls/opencl/pe_wrappers.c
+index 3b68460..3c5f8d2 100644
+--- a/dlls/opencl/pe_wrappers.c
++++ b/dlls/opencl/pe_wrappers.c
+@@ -18,13 +18,22 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++#define COBJMACROS
++#include <stdarg.h>
++#include "initguid.h"
+ #include "opencl_private.h"
+ #include "opencl_types.h"
+ #include "unixlib.h"
+ #include "wine/wgl.h"
++#include "d3d11.h"
++#include "d3d10.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(opencl);
+ 
++#include "d3d11_interop.h"
++
++#define EXTRA_EXTENSIONS " cl_khr_d3d11_sharing"
++
+ static cl_int filter_extensions( const char *unix_exts, SIZE_T size, char *win_exts, size_t *ret_size )
+ {
+     char *p = win_exts;
+@@ -42,12 +51,13 @@ static cl_int filter_extensions( const char *unix_exts, SIZE_T size, char *win_e
+         if (!end) end = ext + strlen( ext );
+ 
+         if (extension_is_supported( ext, end - ext ))
+-            win_size += strlen( ext ) + 1;
++            win_size += end - ext + 1;
+ 
+         if (*end == ' ') ++end;
+         ext = end;
+     }
+ 
++    win_size += sizeof(EXTRA_EXTENSIONS);
+     if (ret_size) *ret_size = win_size;
+     if (!win_exts) return CL_SUCCESS;
+     if (size < win_size) return CL_INVALID_VALUE;
+@@ -72,7 +82,7 @@ static cl_int filter_extensions( const char *unix_exts, SIZE_T size, char *win_e
+         if (*end == ' ') ++end;
+         ext = end;
+     }
+-    *p = 0;
++    strcpy( p, EXTRA_EXTENSIONS );
+ 
+     TRACE( "returning extension string %s\n", debugstr_a(win_exts) );
+ 
+@@ -172,20 +182,6 @@ cl_int WINAPI clGetDeviceInfo( cl_device_id device, cl_device_info name,
+ }
+ 
+ 
+-void * WINAPI clGetExtensionFunctionAddress( const char *func_name )
+-{
+-    void * ret = 0;
+-    TRACE("(%s)\n",func_name);
+-#if 0
+-    ret = clGetExtensionFunctionAddress(func_name);
+-#else
+-    FIXME("extensions not implemented\n");
+-#endif
+-    TRACE("(%s)=%p\n",func_name, ret);
+-    return ret;
+-}
+-
+-
+ cl_int WINAPI clSetCommandQueueProperty( cl_command_queue command_queue, cl_command_queue_properties properties,
+         cl_bool enable, cl_command_queue_properties *old_properties )
+ {
+@@ -194,88 +190,125 @@ cl_int WINAPI clSetCommandQueueProperty( cl_command_queue command_queue, cl_comm
+ }
+ 
+ 
+-void * WINAPI clGetExtensionFunctionAddressForPlatform( cl_platform_id platform, const char *func_name )
++static cl_mem gl_create( struct gl_sharing_params *p, cl_int *errcode_ret )
+ {
+-    FIXME( "(%p, %s) stub!\n", platform, debugstr_a(func_name) );
+-    return NULL;
++    cl_int err = OPENCL_CALL( gl_sharing, p );
++    if (errcode_ret) *errcode_ret = err;
++    return p->mem;
+ }
+ 
+-
+-cl_mem WINAPI clCreateFromGLBuffer( cl_context *context, cl_mem_flags flags, GLuint bufobj, int *errcode_ret )
++cl_mem WINAPI clCreateFromGLBuffer( cl_context context, cl_mem_flags flags, GLuint name, int *errcode_ret )
+ {
+-    FIXME( "(%p, %s, %u, %p) stub!\n", context, wine_dbgstr_longlong(flags), bufobj, errcode_ret );
+-    return NULL;
++    struct gl_sharing_params p = { GL_BUFFER, context, flags };
++    p.name = name;
++    TRACE( "(%p, %s, %u)\n", context, wine_dbgstr_longlong(flags), name );
++    return gl_create( &p, errcode_ret );
+ }
+ 
+-
+-cl_mem WINAPI clCreateFromGLRenderbuffer( cl_context *context,
+-        cl_mem_flags flags, GLuint renderbuffer, int *errcode_ret )
++cl_mem WINAPI clCreateFromGLRenderbuffer( cl_context context, cl_mem_flags flags, GLuint name, int *errcode_ret )
+ {
+-    FIXME( "(%p, %s, %u, %p) stub!\n", context, wine_dbgstr_longlong(flags), renderbuffer, errcode_ret );
+-    return NULL;
++    struct gl_sharing_params p = { GL_RENDERBUFFER, context, flags };
++    p.name = name;
++    TRACE( "(%p, %s, %u)\n", context, wine_dbgstr_longlong(flags), name );
++    return gl_create( &p, errcode_ret );
+ }
+ 
+-
+-cl_mem WINAPI clCreateFromGLTexture( cl_context *context, cl_mem_flags flags,
+-        GLenum target, GLint miplevel, GLuint texture, cl_int *errcode_ret )
++cl_mem WINAPI clCreateFromGLTexture( cl_context context, cl_mem_flags flags, GLenum target, GLint miplevel, GLuint texture, cl_int *errcode_ret )
+ {
+-    FIXME( "(%p, %s, %u, %d, %u, %p) stub!\n",
+-            context, wine_dbgstr_longlong(flags), target, miplevel, texture, errcode_ret );
+-    return NULL;
++    struct gl_sharing_params p = { GL_TEXTURE, context, flags };
++    p.target = target; p.level = miplevel; p.name = texture;
++    TRACE( "(%p, %s, %#x, %d, %u)\n", context, wine_dbgstr_longlong(flags), target, miplevel, texture );
++    return gl_create( &p, errcode_ret );
+ }
+ 
+-
+-cl_mem WINAPI clCreateFromGLTexture2D( cl_context *context, cl_mem_flags flags,
+-        GLenum target, GLint miplevel, GLuint texture, cl_int *errcode_ret )
++cl_mem WINAPI clCreateFromGLTexture2D( cl_context context, cl_mem_flags flags, GLenum target, GLint miplevel, GLuint texture, cl_int *errcode_ret )
+ {
+-    FIXME( "(%p, %s, %u, %d, %u, %p) stub!\n",
+-            context, wine_dbgstr_longlong(flags), target, miplevel, texture, errcode_ret );
+-    return NULL;
++    struct gl_sharing_params p = { GL_TEXTURE2D, context, flags };
++    p.target = target; p.level = miplevel; p.name = texture;
++    TRACE( "(%p, %s, %#x, %d, %u)\n", context, wine_dbgstr_longlong(flags), target, miplevel, texture );
++    return gl_create( &p, errcode_ret );
+ }
+ 
+-
+-cl_mem WINAPI clCreateFromGLTexture3D( cl_context *context, cl_mem_flags flags,
+-        GLenum target, GLint miplevel, GLuint texture, cl_int *errcode_ret )
++cl_mem WINAPI clCreateFromGLTexture3D( cl_context context, cl_mem_flags flags, GLenum target, GLint miplevel, GLuint texture, cl_int *errcode_ret )
+ {
+-    FIXME( "(%p, %s, %u, %d, %u, %p) stub!\n",
+-            context, wine_dbgstr_longlong(flags), target, miplevel, texture, errcode_ret );
+-    return NULL;
++    struct gl_sharing_params p = { GL_TEXTURE3D, context, flags };
++    p.target = target; p.level = miplevel; p.name = texture;
++    TRACE( "(%p, %s, %#x, %d, %u)\n", context, wine_dbgstr_longlong(flags), target, miplevel, texture );
++    return gl_create( &p, errcode_ret );
+ }
+ 
+-
+ cl_int WINAPI clEnqueueAcquireGLObjects( cl_command_queue queue, cl_uint num_objects, const cl_mem *mem_objects,
+         cl_uint num_events_in_wait_list, const cl_event *event_wait_list, cl_event *event )
+ {
+-    FIXME( "(%p, %u, %p, %u, %p, %p) stub!\n",
+-            queue, num_objects, mem_objects, num_events_in_wait_list, event_wait_list, event );
+-    return CL_INVALID_DEVICE;
++    struct gl_sharing_params p = { GL_ACQUIRE, queue };
++    p.count = num_objects; p.list = mem_objects; p.wait_count = num_events_in_wait_list; p.wait_list = event_wait_list; p.out = event;
++    return OPENCL_CALL( gl_sharing, &p );
+ }
+ 
+-
+ cl_int WINAPI clEnqueueReleaseGLObjects( cl_command_queue queue, cl_uint num_objects, const cl_mem *mem_objects,
+         cl_uint num_events_in_wait_list, const cl_event *event_wait_list, cl_event *event )
+ {
+-    FIXME( "(%p, %u, %p, %u, %p, %p) stub!\n",
+-            queue, num_objects, mem_objects, num_events_in_wait_list, event_wait_list, event );
+-    return CL_INVALID_DEVICE;
++    struct gl_sharing_params p = { GL_RELEASE, queue };
++    p.count = num_objects; p.list = mem_objects; p.wait_count = num_events_in_wait_list; p.wait_list = event_wait_list; p.out = event;
++    return OPENCL_CALL( gl_sharing, &p );
+ }
+ 
+-
+ cl_int WINAPI clGetGLObjectInfo( cl_mem memobj, cl_gl_object_type *gl_object_type, GLuint *gl_object_name )
+ {
+-    FIXME( "(%p, %p, %p) stub!\n", memobj, gl_object_type, gl_object_name );
+-    return CL_INVALID_DEVICE;
++    struct gl_sharing_params p = { GL_OBJECT_INFO, memobj };
++    p.out = gl_object_type; p.out2 = gl_object_name;
++    return OPENCL_CALL( gl_sharing, &p );
++}
++
++cl_int WINAPI clGetGLTextureInfo( cl_mem memobj, cl_gl_texture_info param_name, size_t size, void *value, size_t *size_ret )
++{
++    struct gl_sharing_params p = { GL_TEXTURE_INFO, memobj };
++    p.target = param_name; p.size = size; p.out = value; p.out2 = size_ret;
++    return OPENCL_CALL( gl_sharing, &p );
+ }
+ 
++static cl_int WINAPI clGetGLContextInfoKHR( const cl_context_properties *properties, cl_gl_context_info param_name,
++        size_t size, void *value, size_t *size_ret )
++{
++    struct gl_sharing_params p = { GL_CONTEXT_INFO, properties };
++    TRACE( "(%p, %#x, %Iu, %p, %p)\n", properties, param_name, size, value, size_ret );
++    p.target = param_name; p.size = size; p.out = value; p.out2 = size_ret;
++    return OPENCL_CALL( gl_sharing, &p );
++}
+ 
+-cl_int WINAPI clGetGLTextureInfo( cl_mem memobj, cl_gl_texture_info param_name,
+-        size_t param_value_size, void *param_value, size_t param_value_size_ret )
++void * WINAPI clGetExtensionFunctionAddress( const char *func_name )
+ {
+-    FIXME( "(%p, %#x, %Iu, %p, %Iu) stub!\n",
+-            memobj, param_name, param_value_size, param_value, param_value_size_ret );
+-    return CL_INVALID_DEVICE;
++    static const struct { const char *name; void *func; } funcs[] =
++    {
++        { "clGetGLContextInfoKHR", clGetGLContextInfoKHR },
++        { "clCreateFromGLBuffer", clCreateFromGLBuffer },
++        { "clCreateFromGLRenderbuffer", clCreateFromGLRenderbuffer },
++        { "clCreateFromGLTexture", clCreateFromGLTexture },
++        { "clCreateFromGLTexture2D", clCreateFromGLTexture2D },
++        { "clCreateFromGLTexture3D", clCreateFromGLTexture3D },
++        { "clEnqueueAcquireGLObjects", clEnqueueAcquireGLObjects },
++        { "clEnqueueReleaseGLObjects", clEnqueueReleaseGLObjects },
++        { "clGetGLObjectInfo", clGetGLObjectInfo },
++        { "clGetGLTextureInfo", clGetGLTextureInfo },
++        { "clGetDeviceIDsFromD3D11KHR", clGetDeviceIDsFromD3D11KHR },
++        { "clCreateFromD3D11BufferKHR", clCreateFromD3D11BufferKHR },
++        { "clCreateFromD3D11Texture2DKHR", clCreateFromD3D11Texture2DKHR },
++        { "clCreateFromD3D11Texture3DKHR", clCreateFromD3D11Texture3DKHR },
++        { "clEnqueueAcquireD3D11ObjectsKHR", clEnqueueAcquireD3D11ObjectsKHR },
++        { "clEnqueueReleaseD3D11ObjectsKHR", clEnqueueReleaseD3D11ObjectsKHR },
++    };
++    unsigned int i;
++
++    TRACE( "%s\n", debugstr_a(func_name) );
++    for (i = 0; i < ARRAY_SIZE(funcs); i++) if (!strcmp( funcs[i].name, func_name )) return funcs[i].func;
++    FIXME( "%s not implemented\n", debugstr_a(func_name) );
++    return NULL;
+ }
+ 
++void * WINAPI clGetExtensionFunctionAddressForPlatform( cl_platform_id platform, const char *func_name )
++{
++    return clGetExtensionFunctionAddress( func_name );
++}
+ 
+ BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
+ {
+@@ -286,3 +319,38 @@ BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
+     }
+     return TRUE;
+ }
++
++
++/* The driver runs event callbacks on its own threads, which cannot run Windows code:
++ * the unix side queues them and this thread delivers them. */
++static DWORD WINAPI event_callback_thread( void *arg )
++{
++    struct wait_callback_params params = {0};
++
++    while (!OPENCL_CALL( wait_callback, &params ))
++    {
++        TRACE( "event %p status %d\n", params.event, params.status );
++        params.pfn_notify( params.event, params.status, params.user_data );
++    }
++    return 0;
++}
++
++static BOOL CALLBACK start_event_callback_thread( INIT_ONCE *once, void *param, void **context )
++{
++    HANDLE thread = CreateThread( NULL, 0, event_callback_thread, NULL, 0, NULL );
++
++    if (!thread) return FALSE;
++    CloseHandle( thread );
++    return TRUE;
++}
++
++cl_int WINAPI clSetEventCallback( cl_event event, cl_int command_exec_callback_type, void (WINAPI* pfn_notify)(cl_event event, cl_int event_command_status, void *user_data), void* user_data )
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++    struct clSetEventCallback_params params = { event, command_exec_callback_type, pfn_notify, user_data };
++
++    TRACE( "(%p, %d, %p, %p)\n", event, command_exec_callback_type, pfn_notify, user_data );
++    if (!pfn_notify) return CL_INVALID_VALUE;
++    if (!InitOnceExecuteOnce( &once, start_event_callback_thread, NULL, NULL )) return CL_OUT_OF_HOST_MEMORY;
++    return OPENCL_CALL( clSetEventCallback, &params );
++}
+diff --git a/dlls/opencl/unix_private.h b/dlls/opencl/unix_private.h
+index 226f676..62cb8ec 100644
+--- a/dlls/opencl/unix_private.h
++++ b/dlls/opencl/unix_private.h
+@@ -38,6 +38,7 @@
+ #define CL_USE_DEPRECATED_OPENCL_2_0_APIS
+ #define CL_TARGET_OPENCL_VERSION 220
+ #include <CL/cl.h>
++#include <CL/cl_gl.h>
+ #define HAVE_OPENCL
+ #elif defined(HAVE_OPENCL_OPENCL_H)
+ #include <OpenCL/opencl.h>
+@@ -56,5 +57,7 @@ NTSTATUS wrap_clSetEventCallback( void *args );
+ NTSTATUS wrap_clSetMemObjectDestructorCallback( void *args );
+ NTSTATUS wrap_clCompileProgram( void *args );
+ NTSTATUS wrap_clLinkProgram( void *args );
++NTSTATUS wrap_gl_sharing( void *args );
++NTSTATUS wrap_wait_callback( void *args );
+ 
+ #endif
+diff --git a/dlls/opencl/unix_thunks.c b/dlls/opencl/unix_thunks.c
+index bf01257..8ad2d10 100644
+--- a/dlls/opencl/unix_thunks.c
++++ b/dlls/opencl/unix_thunks.c
+@@ -1058,4 +1058,6 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+     wrap_clUnloadCompiler,
+     wrap_clUnloadPlatformCompiler,
+     wrap_clWaitForEvents,
++    wrap_gl_sharing,
++    wrap_wait_callback,
+ };
+diff --git a/dlls/opencl/unix_wrappers.c b/dlls/opencl/unix_wrappers.c
+index f6a0a93..b8536f2 100644
+--- a/dlls/opencl/unix_wrappers.c
++++ b/dlls/opencl/unix_wrappers.c
+@@ -22,6 +22,8 @@
+ 
+ #include "config.h"
+ #include <stdlib.h>
++#include <dlfcn.h>
++#include <pthread.h>
+ #include "unix_private.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(opencl);
+@@ -36,12 +38,99 @@ NTSTATUS wrap_clBuildProgram( void *args )
+                            params->options, NULL, NULL );
+ }
+ 
++/* Windows applications name a wgl context and an HDC. The unix call runs on the
++ * thread that made that context current, so ask the host for the current one. */
++static BOOL host_gl( cl_context_properties *ctx, cl_context_properties *type, cl_context_properties *dpy )
++{
++    static cl_context_properties last[3];
++    static void *egl, *glx;
++    void *(*get_ctx)(void), *(*get_dpy)(void);
++    void *c = NULL;
++
++    if (!egl) egl = dlopen( "libEGL.so.1", RTLD_NOW );
++    if (egl && (get_ctx = dlsym( egl, "eglGetCurrentContext" )) && (get_dpy = dlsym( egl, "eglGetCurrentDisplay" )) && (c = get_ctx()))
++    {
++        last[0] = (cl_context_properties)c; last[1] = CL_EGL_DISPLAY_KHR; last[2] = (cl_context_properties)get_dpy();
++    }
++    if (!c)
++    {
++        if (!glx) glx = dlopen( "libGLX.so.0", RTLD_NOW );
++        if (!glx) glx = dlopen( "libGL.so.1", RTLD_NOW );
++        if (glx && (get_ctx = dlsym( glx, "glXGetCurrentContext" )) && (get_dpy = dlsym( glx, "glXGetCurrentDisplay" )) && (c = get_ctx()))
++        {
++            last[0] = (cl_context_properties)c; last[1] = CL_GLX_DISPLAY_KHR; last[2] = (cl_context_properties)get_dpy();
++        }
++    }
++    if (!c) WARN( "no current GL context, using the last one %p\n", (void *)last[0] );
++    *ctx = last[0]; *type = last[1]; *dpy = last[2];
++    TRACE( "host context %p display type %#lx %p\n", (void *)last[0], (long)last[1], (void *)last[2] );
++    return last[0] != 0;
++}
++
++static const cl_context_properties *host_properties( const cl_context_properties *in, cl_context_properties *out, unsigned int max )
++{
++    cl_context_properties ctx, type, dpy;
++    unsigned int i, n = 0;
++    BOOL gl = FALSE;
++
++    if (!in) return NULL;
++    for (i = 0; in[i]; i += 2) if (in[i] == CL_GL_CONTEXT_KHR && in[i + 1]) gl = TRUE;
++    if (gl && !host_gl( &ctx, &type, &dpy )) gl = FALSE;
++    for (i = 0; in[i] && n + 5 < max; i += 2)
++    {
++        if (in[i] == CL_GL_CONTEXT_KHR || in[i] == CL_WGL_HDC_KHR ||
++            in[i] == 0x401D /* CL_CONTEXT_D3D11_DEVICE_KHR */ || in[i] == 0x1085 /* CL_CONTEXT_INTEROP_USER_SYNC */) continue;
++        out[n++] = in[i]; out[n++] = in[i + 1];
++    }
++    if (gl) { out[n++] = CL_GL_CONTEXT_KHR; out[n++] = ctx; out[n++] = type; out[n++] = dpy; }
++    out[n] = 0;
++    return out;
++}
++
++NTSTATUS wrap_gl_sharing( void *args )
++{
++    struct gl_sharing_params *p = args;
++    cl_context_properties props[64];
++    cl_int err = CL_SUCCESS;
++
++    switch (p->op)
++    {
++    case GL_CONTEXT_INFO:
++    {
++        static clGetGLContextInfoKHR_fn func;
++        cl_platform_id platform = NULL;
++        const cl_context_properties *in = host_properties( p->obj, props, 64 );
++        unsigned int i;
++
++        for (i = 0; in && in[i]; i += 2) if (in[i] == CL_CONTEXT_PLATFORM) platform = (cl_platform_id)in[i + 1];
++        if (!platform) clGetPlatformIDs( 1, &platform, NULL );
++        if (!func) func = (clGetGLContextInfoKHR_fn)clGetExtensionFunctionAddressForPlatform( platform, "clGetGLContextInfoKHR" );
++        if (!func) return CL_INVALID_OPERATION;
++        err = func( in, p->target, p->size, p->out, p->out2 );
++        TRACE( "clGetGLContextInfoKHR returned %d\n", err );
++        return err;
++    }
++    case GL_BUFFER: p->mem = clCreateFromGLBuffer( (cl_context)p->obj, p->flags, p->name, &err ); break;
++    case GL_RENDERBUFFER: p->mem = clCreateFromGLRenderbuffer( (cl_context)p->obj, p->flags, p->name, &err ); break;
++    case GL_TEXTURE: p->mem = clCreateFromGLTexture( (cl_context)p->obj, p->flags, p->target, p->level, p->name, &err ); break;
++    case GL_TEXTURE2D: p->mem = clCreateFromGLTexture2D( (cl_context)p->obj, p->flags, p->target, p->level, p->name, &err ); break;
++    case GL_TEXTURE3D: p->mem = clCreateFromGLTexture3D( (cl_context)p->obj, p->flags, p->target, p->level, p->name, &err ); break;
++    case GL_ACQUIRE: return clEnqueueAcquireGLObjects( (cl_command_queue)p->obj, p->count, p->list, p->wait_count, p->wait_list, p->out );
++    case GL_RELEASE: return clEnqueueReleaseGLObjects( (cl_command_queue)p->obj, p->count, p->list, p->wait_count, p->wait_list, p->out );
++    case GL_OBJECT_INFO: return clGetGLObjectInfo( (cl_mem)p->obj, p->out, p->out2 );
++    case GL_TEXTURE_INFO: return clGetGLTextureInfo( (cl_mem)p->obj, p->target, p->size, p->out, p->out2 );
++    }
++    if (err) WARN( "op %d failed, error %d\n", p->op, err );
++    return err;
++}
++
+ NTSTATUS wrap_clCreateContext( void *args )
+ {
+     struct clCreateContext_params *params = args;
++    cl_context_properties props[64];
+ 
+     if (params->pfn_notify) FIXME( "notify callback not supported\n" );
+-    *params->__retval = clCreateContext( params->properties, params->num_devices, params->devices,
++    *params->__retval = clCreateContext( host_properties( params->properties, props, 64 ), params->num_devices, params->devices,
+                                          NULL, NULL, params->errcode_ret );
+     return STATUS_SUCCESS;
+ }
+@@ -49,9 +138,10 @@ NTSTATUS wrap_clCreateContext( void *args )
+ NTSTATUS wrap_clCreateContextFromType( void *args )
+ {
+     struct clCreateContextFromType_params *params = args;
++    cl_context_properties props[64];
+ 
+     if (params->pfn_notify) FIXME( "notify callback not supported\n" );
+-    *params->__retval = clCreateContextFromType( params->properties, params->device_type,
++    *params->__retval = clCreateContextFromType( host_properties( params->properties, props, 64 ), params->device_type,
+                                                  NULL, NULL, params->errcode_ret );
+     return STATUS_SUCCESS;
+ }
+@@ -79,12 +169,75 @@ NTSTATUS wrap_clEnqueueNativeKernel( void *args )
+     return CL_INVALID_OPERATION;
+ }
+ 
++#ifdef HAVE_OPENCL
++struct event_callback
++{
++    struct event_callback *next;
++    struct wait_callback_params params;
++};
++
++static pthread_mutex_t callback_mutex = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t callback_cond = PTHREAD_COND_INITIALIZER;
++static struct event_callback *callback_head, **callback_tail = &callback_head;
++
++/* called on a driver thread */
++static void CL_CALLBACK host_event_callback( cl_event event, cl_int status, void *user_data )
++{
++    struct event_callback *callback = user_data;
++
++    callback->params.status = status;
++    pthread_mutex_lock( &callback_mutex );
++    *callback_tail = callback;
++    callback_tail = &callback->next;
++    pthread_cond_signal( &callback_cond );
++    pthread_mutex_unlock( &callback_mutex );
++}
++
++NTSTATUS wrap_clSetEventCallback( void *args )
++{
++    struct clSetEventCallback_params *params = args;
++    struct event_callback *callback;
++    cl_int err;
++
++    if (!(callback = calloc( 1, sizeof(*callback) ))) return CL_OUT_OF_HOST_MEMORY;
++    callback->params.event = params->event;
++    callback->params.pfn_notify = params->pfn_notify;
++    callback->params.user_data = params->user_data;
++    /* the application may release the event before the callback is delivered */
++    if (!(err = clRetainEvent( params->event )) &&
++        (err = clSetEventCallback( params->event, params->command_exec_callback_type, host_event_callback, callback )))
++        clReleaseEvent( params->event );
++    if (err) free( callback );
++    return err;
++}
++
++NTSTATUS wrap_wait_callback( void *args )
++{
++    struct wait_callback_params *params = args;
++    struct event_callback *callback;
++
++    if (params->event) clReleaseEvent( params->event );
++    pthread_mutex_lock( &callback_mutex );
++    while (!callback_head) pthread_cond_wait( &callback_cond, &callback_mutex );
++    callback = callback_head;
++    if (!(callback_head = callback->next)) callback_tail = &callback_head;
++    pthread_mutex_unlock( &callback_mutex );
++    *params = callback->params;
++    free( callback );
++    return STATUS_SUCCESS;
++}
++#else
+ NTSTATUS wrap_clSetEventCallback( void *args )
+ {
+-    FIXME( "not yet implemented\n" );
+     return CL_INVALID_OPERATION;
+ }
+ 
++NTSTATUS wrap_wait_callback( void *args )
++{
++    return CL_INVALID_OPERATION;
++}
++#endif
++
+ NTSTATUS wrap_clSetMemObjectDestructorCallback( void *args )
+ {
+     FIXME( "not yet implemented\n" );
+diff --git a/dlls/opencl/unixlib.h b/dlls/opencl/unixlib.h
+index 5a9b155..64f729d 100644
+--- a/dlls/opencl/unixlib.h
++++ b/dlls/opencl/unixlib.h
+@@ -762,6 +762,14 @@ struct clSetEventCallback_params
+     void* user_data;
+ };
+ 
++struct wait_callback_params
++{
++    cl_event event;         /* in: event to release, out: event to report */
++    int32_t status;
++    void (WINAPI* pfn_notify)(cl_event event, cl_int event_command_status, void *user_data);
++    void* user_data;
++};
++
+ struct clSetKernelArg_params
+ {
+     cl_kernel kernel;
+@@ -798,6 +806,22 @@ struct clWaitForEvents_params
+     const cl_event* event_list;
+ };
+ 
++enum gl_op { GL_CONTEXT_INFO, GL_BUFFER, GL_RENDERBUFFER, GL_TEXTURE, GL_TEXTURE2D, GL_TEXTURE3D, GL_ACQUIRE, GL_RELEASE, GL_OBJECT_INFO, GL_TEXTURE_INFO };
++
++struct gl_sharing_params
++{
++    enum gl_op op;
++    const void *obj;        /* context, queue, memory object or properties */
++    ULONGLONG flags;
++    uint32_t target, name, count, wait_count;
++    int32_t level;
++    const void *list;
++    const void *wait_list;
++    SIZE_T size;
++    void *out, *out2;
++    void *mem;              /* returned object */
++};
++
+ enum opencl_funcs
+ {
+     unix_clBuildProgram,
+@@ -886,4 +910,6 @@ enum opencl_funcs
+     unix_clUnloadCompiler,
+     unix_clUnloadPlatformCompiler,
+     unix_clWaitForEvents,
++    unix_gl_sharing,
++    unix_wait_callback,
+ };

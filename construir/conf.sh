@@ -1,0 +1,2 @@
+cd /b/src; [ -f configure ] || { python3 dlls/winevulkan/make_vulkan >/b/mv.log 2>&1; tools/make_requests >/dev/null 2>&1; perl tools/make_specfiles >/dev/null 2>&1; autoreconf -f >/b/ar.log 2>&1; }
+mkdir -p /b/o; cd /b/o; ../src/configure OPENCL_LIBS=-l:libOpenCL.so.1 --enable-archs=x86_64 --disable-tests --without-wayland --without-gstreamer --without-gnutls > /b/conf.log 2>&1 || tail -5 /b/conf.log; echo confok

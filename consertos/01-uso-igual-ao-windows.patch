@@ -1,0 +1,185 @@
+diff --git a/dlls/ntdll/unix/env.c b/dlls/ntdll/unix/env.c
+index 10f7299..1d628bd 100644
+--- a/dlls/ntdll/unix/env.c
++++ b/dlls/ntdll/unix/env.c
+@@ -283,6 +283,12 @@ static void init_unix_codepage(void)
+     char charset_name[16];
+     size_t i, j;
+     int min = 0, max = ARRAY_SIZE(charset_names) - 1;
++    const char *all = getenv( "LC_ALL" );
++
++    /* the Steam client library sets LC_ALL=C in the running process, and children would then lose
++     * every accented file name; keep the UTF-8 locale that is still set in the other variables */
++    if (all && !strcmp( all, "C" ) && (ctype = getenv( "LC_CTYPE" )) && strstr( ctype, "UTF-8" ))
++        unsetenv( "LC_ALL" );
+ 
+     if (!(ctype = setlocale( LC_CTYPE, "" ))) name = "UTF-8";
+     else if (!(name = nl_langinfo( CODESET ))) return;
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
+index ab408e3..d3d6aa7 100644
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -1788,6 +1788,8 @@ static long drop_effect_to_xdnd_action( UINT effect )
+ }
+ 
+ 
++static UINT xdnd_last_effect;  /* effect accepted by the target for the last position */
++
+ static void handle_xdnd_position_event( HWND hwnd, XClientMessageEvent *event )
+ {
+     XClientMessageEvent e;
+@@ -1797,6 +1799,7 @@ static void handle_xdnd_position_event( HWND hwnd, XClientMessageEvent *event )
+     point = root_to_virtual_screen( event->data.l[2] >> 16, event->data.l[2] & 0xFFFF );
+     effect = xdnd_action_to_drop_effect( event->data.l[4] );
+     effect = drag_drop_drag( hwnd, point, effect );
++    xdnd_last_effect = effect;
+ 
+     TRACE( "actionRequested(%ld) chosen(0x%x) at x(%d),y(%d)\n",
+            event->data.l[4], effect, point.x, point.y );
+@@ -1819,14 +1822,10 @@ static void handle_xdnd_position_event( HWND hwnd, XClientMessageEvent *event )
+ }
+ 
+ 
+-static void handle_xdnd_drop_event( HWND hwnd, XClientMessageEvent *event )
++static void send_xdnd_finished( XClientMessageEvent *event, UINT effect )
+ {
+     XClientMessageEvent e;
+-    UINT effect;
+-
+-    effect = drag_drop_drop( hwnd );
+ 
+-    /* Tell the target we are finished. */
+     memset( &e, 0, sizeof(e) );
+     e.type = ClientMessage;
+     e.display = event->display;
+@@ -1837,6 +1836,33 @@ static void handle_xdnd_drop_event( HWND hwnd, XClientMessageEvent *event )
+     e.data.l[1] = !!effect;
+     e.data.l[2] = drop_effect_to_xdnd_action( effect );
+     XSendEvent( event->display, event->data.l[0], False, NoEventMask, (XEvent *)&e );
++    XFlush( event->display );
++}
++
++static void handle_xdnd_drop_event( HWND hwnd, XClientMessageEvent *event )
++{
++    struct x11drv_thread_data *data = x11drv_thread_data();
++    XEvent *current = data->current_event;
++    UINT effect = xdnd_last_effect;
++
++    xdnd_last_effect = 0;
++
++    /* The dropped data has already been imported, so the source can be released right away unless
++     * it is a move. The target may show a modal dialog from its Drop method, and that needs X11
++     * events, so don't treat them as nested. */
++    if (effect == DROPEFFECT_COPY || effect == DROPEFFECT_LINK)
++    {
++        send_xdnd_finished( event, effect );
++        data->current_event = NULL;
++        drag_drop_drop( hwnd );
++        data->current_event = current;
++        return;
++    }
++
++    data->current_event = NULL;
++    effect = drag_drop_drop( hwnd );
++    data->current_event = current;
++    send_xdnd_finished( event, effect );
+ }
+ 
+ 
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+index cc3b618..b0556fc 100644
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -1887,7 +1887,14 @@ static void window_set_wm_state( struct x11drv_win_data *data, UINT new_state, B
+     case MAKELONG(WithdrawnState, NormalState):
+     case MAKELONG(IconicState, NormalState):
+         if (data->embedded) set_xembed_flags( data, XEMBED_MAPPED );
+-        else XMapWindow( data->display, data->whole_window );
++        else
++        {
++            /* If the window manager restored the window while we were withdrawing it, it may have
++             * stopped managing the window but left it mapped (KWin does), and mapping it again
++             * would do nothing. This has no effect when the window is not mapped. */
++            if (data->managed && old_state == WithdrawnState) XUnmapWindow( data->display, data->whole_window );
++            XMapWindow( data->display, data->whole_window );
++        }
+         break;
+     case MAKELONG(NormalState, WithdrawnState):
+     case MAKELONG(IconicState, WithdrawnState):
+@@ -3667,6 +3674,9 @@ static BOOL get_desired_wm_state( DWORD style, const struct window_rects *rects
+     if (style & WS_VISIBLE)
+     {
+         if (style & WS_MINIMIZE) return IconicState;
++        /* an empty window shows nothing on Windows, but the window manager would give it a frame
++         * and may stretch it over everything else */
++        if (IsRectEmpty( &rects->window ) && (style & WS_CAPTION) != WS_CAPTION) return WithdrawnState;
+         if (is_window_rect_mapped( &rects->window )) return NormalState;
+     }
+     return WithdrawnState;
+@@ -3701,7 +3711,9 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+ 
+     /* visible windows are only hidden after SWP_HIDEWINDOW is used */
+     if (data->pending_state.wm_state != WithdrawnState && !(new_style & WS_VISIBLE) &&
+-        !(swp_flags & SWP_HIDEWINDOW))
++        !(swp_flags & SWP_HIDEWINDOW) &&
++        /* the hide was already requested and only waits for the window manager to reply */
++        data->desired_state.wm_state != WithdrawnState)
+     {
+         WARN( "win %p/%lx not yet hidden, delaying unmapping\n", hwnd, data->whole_window );
+         new_style |= WS_VISIBLE;
+diff --git a/programs/explorer/Makefile.in b/programs/explorer/Makefile.in
+index e6668da..52dd62f 100644
+--- a/programs/explorer/Makefile.in
++++ b/programs/explorer/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = explorer.exe
+-IMPORTS   = rpcrt4 user32 gdi32 advapi32 win32u
++IMPORTS   = ntdll rpcrt4 user32 gdi32 advapi32 win32u
+ DELAYIMPORTS = comctl32 shell32 oleaut32 ole32 shlwapi
+ 
+ EXTRADLLFLAGS = -mwindows -municode
+diff --git a/programs/explorer/explorer.c b/programs/explorer/explorer.c
+index 1854144..771e47d 100644
+--- a/programs/explorer/explorer.c
++++ b/programs/explorer/explorer.c
+@@ -911,6 +911,32 @@ static void parse_command_line(LPWSTR commandline,parameters_struct *parameters)
+     }
+ }
+ 
++extern LONG WINAPI __wine_unix_spawnvp( char * const argv[], int wait );
++
++/* Hand the folder over to the file manager of the host, given by WINE_FILE_MANAGER */
++static BOOL open_host_file_manager( const parameters_struct *params )
++{
++    const WCHAR *target = params->selection[0] ? params->selection : params->root;
++    char mode[8], program[MAX_PATH], *argv[4];
++    char * (CDECL *get_unix_name)( const WCHAR * );
++    WCHAR full[MAX_PATH];
++
++    if (!GetEnvironmentVariableA( "WINE_FILE_MANAGER", program, sizeof(program) )) return FALSE;
++    get_unix_name = (void *)GetProcAddress( GetModuleHandleW( L"kernel32" ), "wine_get_unix_file_name" );
++    if (!get_unix_name) return FALSE;
++
++    if (!target[0]) target = L"C:\\users\\steamuser";
++    if (!GetFullPathNameW( target, ARRAY_SIZE(full), full, NULL )) return FALSE;
++    if (GetFileAttributesW( full ) == INVALID_FILE_ATTRIBUTES) return FALSE;
++
++    strcpy( mode, params->selection[0] ? "mostra" : "abre" );
++    argv[0] = program;
++    argv[1] = mode;
++    if (!(argv[2] = get_unix_name( full ))) return FALSE;
++    argv[3] = NULL;
++    return !__wine_unix_spawnvp( argv, TRUE );
++}
++
+ int WINAPI wWinMain(HINSTANCE hinstance,
+                     HINSTANCE previnstance,
+                     LPWSTR cmdline,
+@@ -924,6 +950,7 @@ int WINAPI wWinMain(HINSTANCE hinstance,
+     memset(&parameters,0,sizeof(parameters));
+     explorer_hInstance = hinstance;
+     parse_command_line(cmdline,&parameters);
++    if (open_host_file_manager( &parameters )) ExitProcess( EXIT_SUCCESS );
+     hres = OleInitialize(NULL);
+     if(FAILED(hres))
+     {

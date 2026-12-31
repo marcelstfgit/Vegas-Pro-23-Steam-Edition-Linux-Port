@@ -1,0 +1,427 @@
+diff --git a/dlls/ntdll/heap.c b/dlls/ntdll/heap.c
+index 1e99799..0e637ec 100644
+--- a/dlls/ntdll/heap.c
++++ b/dlls/ntdll/heap.c
+@@ -333,6 +333,7 @@ C_ASSERT( HEAP_MIN_LARGE_BLOCK_SIZE <= HEAP_INITIAL_GROW_SIZE );
+ #define HEAP_CHECKING_ENABLED 0x80000000
+ 
+ BOOL delay_heap_free = FALSE;
++BOOL vegas_hack = FALSE;
+ BOOL heap_zero_hack = FALSE;
+ BOOL heap_top_down_hack = FALSE;
+ 
+@@ -893,6 +894,19 @@ static void insert_free_block( struct heap *heap, ULONG flags, SUBHEAP *subheap,
+ }
+ 
+ 
++/* VEGAS Pro deletes OFX effect instances (0x490 bytes) while a render thread still holds a child
++ * instance, which later enters the critical section of its freed parent. Keep them for a while. */
++static struct block *vegas_delay_free( struct heap *heap, struct block *block )
++{
++    static struct block *ring[4096];
++    static LONG pos;
++
++    if (heap != process_heap || block_get_size( block ) - block_get_overhead( block ) != 0x490) return block;
++    block_set_type( block, BLOCK_TYPE_DEAD );
++    return InterlockedExchangePointer( (void **)&ring[InterlockedIncrement( &pos ) % ARRAY_SIZE(ring)], block );
++}
++
++
+ static struct block *heap_delay_free( struct heap *heap, ULONG flags, struct block *block )
+ {
+     struct block *tmp;
+@@ -2109,6 +2123,8 @@ BOOLEAN WINAPI DECLSPEC_HOTPATCH RtlFreeHeap( HANDLE handle, ULONG flags, void *
+         status = STATUS_INVALID_PARAMETER;
+     else if (block_get_flags( block ) & BLOCK_FLAG_LARGE)
+         status = heap_free_large( heap, heap_flags, block );
++    else if (vegas_hack && !(block = vegas_delay_free( heap, block )))
++        status = STATUS_SUCCESS;
+     else if (!(block = heap_delay_free( heap, heap_flags, block )))
+         status = STATUS_SUCCESS;
+     else if (!heap_free_block_lfh( heap, heap_flags, block ))
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index 52b6e70..81e0301 100644
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -4657,6 +4657,14 @@ void loader_init( CONTEXT *context, void **entry )
+         peb->TlsExpansionBitmap = &tls_expansion_bitmap;
+         peb->LoaderLock         = &loader_section;
+ 
++        {
++            const UNICODE_STRING *image = &peb->ProcessParameters->ImagePathName;
++            static const WCHAR vegasW[] = L"vegas230.exe";
++            const ULONG len = ARRAY_SIZE(vegasW) - 1;
++
++            if (image->Length / sizeof(WCHAR) >= len &&
++                !wcsnicmp( image->Buffer + image->Length / sizeof(WCHAR) - len, vegasW, len )) vegas_hack = TRUE;
++        }
+         if (get_env( L"WINE_HEAP_DELAY_FREE", env_str, sizeof(env_str)) )
+         {
+             if (env_str[0] == L'1')
+diff --git a/dlls/ntdll/ntdll_misc.h b/dlls/ntdll/ntdll_misc.h
+index a0a6f1b..1ee427e 100644
+--- a/dlls/ntdll/ntdll_misc.h
++++ b/dlls/ntdll/ntdll_misc.h
+@@ -52,6 +52,7 @@ static const USHORT current_machine = IMAGE_FILE_MACHINE_UNKNOWN;
+ static const UINT_PTR page_size = 0x1000;
+ 
+ extern BOOL delay_heap_free;
++extern BOOL vegas_hack;
+ extern BOOL heap_zero_hack;
+ extern BOOL heap_top_down_hack;
+ 
+diff --git a/dlls/ntdll/signal_x86_64.c b/dlls/ntdll/signal_x86_64.c
+index 6fbcbd1..53d4166 100644
+--- a/dlls/ntdll/signal_x86_64.c
++++ b/dlls/ntdll/signal_x86_64.c
+@@ -235,6 +235,26 @@ static DWORD call_seh_handler( EXCEPTION_RECORD *rec, ULONG_PTR frame,
+ #endif
+ 
+ 
++/* VEGAS Pro guards its OFX plug-in entry call with __try/__except, but its filter puts up the
++ * "has stopped working" dialog first. Go straight to its __except block, so that a plug-in fault
++ * only fails that one frame. The code is matched by pattern, not by address. */
++static void vegas_skip_plugin_fault( EXCEPTION_RECORD *rec, DISPATCHER_CONTEXT *dispatch )
++{
++    /* call rax; mov [rsp+40h],eax; jmp +0ah; call [_fpreset] */
++    static const BYTE entry_call[] = { 0xff, 0xd0, 0x89, 0x44, 0x24, 0x40, 0xeb, 0x0a, 0xff, 0x15 };
++
++    if (!vegas_hack || !dispatch->LanguageHandler) return;
++    if (rec->ExceptionCode >> 30 != 3 || rec->ExceptionCode == STATUS_STACK_OVERFLOW) return;
++    if (rec->ExceptionFlags & (EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND | EXCEPTION_STACK_INVALID)) return;
++    if ((void *)dispatch->ImageBase != NtCurrentTeb()->Peb->ImageBaseAddress) return;
++    if (memcmp( (void *)(dispatch->ControlPc - 2), entry_call, sizeof(entry_call) )) return;
++
++    ERR( "VEGAS: plug-in fault %08lx at %p, frame skipped\n", rec->ExceptionCode, rec->ExceptionAddress );
++    RtlUnwindEx( (void *)dispatch->EstablisherFrame, (void *)(dispatch->ControlPc + 6), rec,
++                 ULongToPtr( rec->ExceptionCode ), dispatch->ContextRecord, dispatch->HistoryTable );
++}
++
++
+ /**********************************************************************
+  *           call_seh_handlers
+  *
+@@ -273,6 +293,8 @@ NTSTATUS call_seh_handlers( EXCEPTION_RECORD *rec, CONTEXT *orig_context )
+             break;
+         }
+ 
++        vegas_skip_plugin_fault( rec, &dispatch );
++
+         if (dispatch.LanguageHandler)
+         {
+             TRACE( "calling handler %p (rec=%p, frame=%I64x context=%p, dispatch=%p)\n",
+diff --git a/dlls/ntdll/sync.c b/dlls/ntdll/sync.c
+index 18e61e4..ee3e595 100644
+--- a/dlls/ntdll/sync.c
++++ b/dlls/ntdll/sync.c
+@@ -39,6 +39,7 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(sync);
+ WINE_DECLARE_DEBUG_CHANNEL(relay);
++WINE_DECLARE_DEBUG_CHANNEL(vegas);
+ 
+ static const char *debugstr_timeout( const LARGE_INTEGER *timeout )
+ {
+@@ -168,9 +169,9 @@ static inline HANDLE get_semaphore( RTL_CRITICAL_SECTION *crit )
+     return NULL;
+ }
+ 
+-static inline NTSTATUS wait_semaphore( RTL_CRITICAL_SECTION *crit, int timeout )
++static inline NTSTATUS wait_semaphore( RTL_CRITICAL_SECTION *crit, int timeout_ms )
+ {
+-    LARGE_INTEGER time = {.QuadPart = timeout * (LONGLONG)-10000000};
++    LARGE_INTEGER time = {.QuadPart = timeout_ms * (LONGLONG)-10000};
+     HANDLE sem = get_semaphore( crit );
+ 
+     if (sem) return NtWaitForSingleObject( sem, FALSE, &time );
+@@ -293,12 +294,210 @@ NTSTATUS WINAPI RtlDeleteCriticalSection( RTL_CRITICAL_SECTION *crit )
+ }
+ 
+ 
++/* VEGAS Pro deadlock: the main thread holds the project lock and waits for an effect's critical
++ * section, while its owner, a render thread, polls for the project lock 10000 times with Sleep(10)
++ * and then goes on without it. Once such a cycle is certain, end the poll right away.
++ * vegas_stuck lists the threads that have been waiting for a critical section for half a second. */
++static struct { LONG waiter; RTL_CRITICAL_SECTION *crit; } vegas_stuck[32];
++static LONG vegas_stuck_count;
++
++static void vegas_set_stuck( RTL_CRITICAL_SECTION *crit )
++{
++    LONG tid = GetCurrentThreadId();
++    int i;
++
++    if (!crit && !vegas_stuck_count) return;
++    for (i = 0; i < ARRAY_SIZE(vegas_stuck); i++) if (vegas_stuck[i].waiter == tid) break;
++    if (!crit)
++    {
++        if (i == ARRAY_SIZE(vegas_stuck)) return;
++        InterlockedExchangePointer( (void **)&vegas_stuck[i].crit, NULL );
++        InterlockedExchange( &vegas_stuck[i].waiter, 0 );
++        InterlockedDecrement( &vegas_stuck_count );
++        return;
++    }
++    if (i == ARRAY_SIZE(vegas_stuck))
++    {
++        for (i = 0; i < ARRAY_SIZE(vegas_stuck); i++)
++            if (!InterlockedCompareExchange( &vegas_stuck[i].waiter, tid, 0 )) break;
++        if (i == ARRAY_SIZE(vegas_stuck)) return;
++        InterlockedIncrement( &vegas_stuck_count );
++    }
++    InterlockedExchangePointer( (void **)&vegas_stuck[i].crit, crit );
++}
++
++/* does the thread wait, directly or through others, for a critical section of the current one? */
++static BOOL vegas_waits_for_us( LONG thread )
++{
++    LONG tid = GetCurrentThreadId();
++    RTL_CRITICAL_SECTION *crit;
++    int i, depth;
++
++    for (depth = 0; depth < 8 && thread && thread != tid; depth++)
++    {
++        for (i = 0; i < ARRAY_SIZE(vegas_stuck); i++) if (vegas_stuck[i].waiter == thread) break;
++        if (i == ARRAY_SIZE(vegas_stuck) || !(crit = vegas_stuck[i].crit)) return FALSE;
++        thread = HandleToULong( crit->OwningThread );
++    }
++    return depth && thread == tid;
++}
++
++/* Another VEGAS Pro deadlock: a render thread holds the image pool and waits for the recursive mutex
++ * of the GPU context, while an effect renders with that mutex and waits for the image pool. The thread
++ * with the mutex sleeps until we leave the pool, so enter it as a recursion of that thread. */
++static BOOL vegas_borrow_mutex( RTL_SRWLOCK *lock, const BYTE *ret )
++{
++#ifdef __x86_64__
++    /* _Mtx_lock in msvcp140: lea rsi,[rbx+48h]; cmp [rsi],ebp; je; lea rcx,[rbx+10h]; call [AcquireSRWLockExclusive] */
++    static const BYTE lock_code[] = { 0x48, 0x8d, 0x73, 0x48, 0x39, 0x2e, 0x74 };
++    static const BYTE call_code[] = { 0x48, 0x8d, 0x4b, 0x10, 0xff, 0x15 };
++    struct { int type, pad[3]; RTL_SRWLOCK lock; char data[0x30]; LONG thread, count; } *mutex;
++
++    C_ASSERT( offsetof( typeof(*mutex), lock ) == 0x10 && offsetof( typeof(*mutex), thread ) == 0x48 );
++    if (memcmp( ret - 18, lock_code, sizeof(lock_code) ) || memcmp( ret - 10, call_code, sizeof(call_code) )) return FALSE;
++    mutex = CONTAINING_RECORD( lock, typeof(*mutex), lock );
++    if (!(mutex->type & 0x100 /* _Mtx_recursive */) || mutex->count <= 0 || !vegas_waits_for_us( mutex->thread )) return FALSE;
++    ERR( "VEGAS: thread %04lx has the GPU mutex and waits for us, sharing it\n", mutex->thread );
++    return TRUE;
++#else
++    return FALSE;
++#endif
++}
++
++/* Is a holder of the project lock that keeps us out waiting for us? The lock has 16 readers from +04ch,
++ * each a thread and a count, the writer at +0cch and its recursion count at +0d0h. */
++static BOOL vegas_project_waits_for_us( const BYTE *lock )
++{
++    const LONG *readers = (const LONG *)(lock + 0x4c);
++    int i;
++
++    if (*(const LONG *)(lock + 0xd0) > 0) return vegas_waits_for_us( *(const LONG *)(lock + 0xcc) );
++    for (i = 0; i < 16; i++)
++        if (readers[2 * i] && readers[2 * i + 1] > 0 && vegas_waits_for_us( readers[2 * i] )) return TRUE;
++    return FALSE;
++}
++
++/* The poll is inlined 159 times in vegas230.exe, always ending in
++ *   call [LeaveCriticalSection]; lock dec dword [lock+48h]; mov ecx,delay; call [Sleep]; dec tries; ... jg
++ * give or take a few moves, with the critical section at lock+20h. Recognize it when the section is left,
++ * then skip the sleep and the remaining tries. */
++static void DECLSPEC_NOINLINE vegas_end_poll( const RTL_CRITICAL_SECTION *crit, const BYTE *ret )
++{
++#ifdef __x86_64__
++    BYTE *exe = (BYTE *)NtCurrentTeb()->Peb->ImageBaseAddress, *lock = (BYTE *)crit - 0x20;
++    const BYTE *next, *ptr;
++    RUNTIME_FUNCTION *func;
++    ULONG_PTR base, frame;
++    static LONG count;
++    ULONG64 *regs;
++    CONTEXT context;
++    void *data;
++    LONG *tries;
++    int i;
++
++    if (ret < exe || ret >= exe + RtlImageNtHeader( (HMODULE)exe )->OptionalHeader.SizeOfImage) return;
++
++    for (i = 0, ptr = NULL; i <= 12 && !ptr; i++)
++    {
++        const BYTE *op = ret + i + 1;
++        if (ret[i] != 0xf0) continue;
++        if (*op == 0x41) op++;
++        if (op[0] != 0xff || (op[1] & 0xf8) != 0x48) continue;
++        op += (op[1] & 7) == 4 ? 3 : 2;
++        if (*op == 0x48) ptr = op + 1;
++    }
++    if (!ptr) return;
++    for (i = 0; i < 12; i++) if (ptr[i] == 0xff && ptr[i + 1] == 0x15) break;
++    if (i == 12) return;
++    next = ptr + i + 6;
++    if (!vegas_project_waits_for_us( lock )) return;
++
++    RtlCaptureContext( &context );
++    for (i = 0; i < 4 && (BYTE *)context.Rip != ret; i++)
++    {
++        if (!(func = RtlLookupFunctionEntry( context.Rip, &base, NULL ))) return;
++        RtlVirtualUnwind( UNW_FLAG_NHANDLER, base, context.Rip, func, &context, &data, &frame, NULL );
++    }
++    if ((BYTE *)context.Rip != ret) return;
++    regs = &context.Rax;
++
++    for (i = 0, tries = NULL; i <= 6 && !tries; i++)
++    {
++        const BYTE *op = next + i;
++        if (op[0] == 0x8b && op[1] == 0x44 && op[2] == 0x24 && op[4] == 0xff && op[5] == 0xc8) tries = (LONG *)(context.Rsp + op[3]);
++        else if (op[0] == 0x41 && op[1] == 0xff && (op[2] & 0xf8) == 0xc8) tries = (LONG *)&regs[8 | (op[2] & 7)];
++        else if (op[0] == 0xff && (op[1] & 0xf8) == 0xc8) tries = (LONG *)&regs[op[1] & 7];
++    }
++    if (!tries) return;
++
++    if (InterlockedIncrement( &count ) <= 50)
++        ERR( "VEGAS: the project is held by a thread that waits for us, not waiting for it (%p)\n", ret );
++    InterlockedDecrement( (LONG *)(lock + 0x48) );
++    *tries = 1;
++    context.Rip = (ULONG64)next;
++    NtContinue( &context, FALSE );
++#endif
++}
++
++/* WINEDEBUG=+vegas: where every thread is once a wait for a critical section lasts five seconds */
++static void vegas_dump_threads(void)
++{
++#ifdef __x86_64__
++    static LONG done;
++    HANDLE thread = 0, next;
++    THREAD_BASIC_INFORMATION info;
++
++    if (!TRACE_ON(vegas) || InterlockedIncrement( &done ) > 3) return;
++    while (!NtGetNextThread( NtCurrentProcess(), thread, THREAD_QUERY_INFORMATION | THREAD_GET_CONTEXT, 0, 0, &next ))
++    {
++        CONTEXT context = { .ContextFlags = CONTEXT_FULL };
++        char line[900];
++        int i, len = 0;
++
++        if (thread) NtClose( thread );
++        thread = next;
++        if (NtQueryInformationThread( thread, ThreadBasicInformation, &info, sizeof(info), NULL )) continue;
++        if (info.ClientId.UniqueThread == ULongToHandle( GetCurrentThreadId() )) RtlCaptureContext( &context );
++        else if (NtGetContextThread( thread, &context )) continue;
++        __TRY
++        {
++            for (i = 0; i < 34 && context.Rip && len < sizeof(line) - 60; i++)
++            {
++                RUNTIME_FUNCTION *func;
++                LDR_DATA_TABLE_ENTRY *mod;
++                ULONG_PTR base, frame;
++                void *data;
++
++                if (LdrFindEntryForAddress( (void *)context.Rip, &mod )) break;
++                len += sprintf( line + len, " %.14s+%x", debugstr_wn( mod->BaseDllName.Buffer, 12 ) + 2,
++                                (UINT)(context.Rip - (ULONG_PTR)mod->DllBase) );
++                if ((func = RtlLookupFunctionEntry( context.Rip, &base, NULL )))
++                    RtlVirtualUnwind( UNW_FLAG_NHANDLER, base, context.Rip, func, &context, &data, &frame, NULL );
++                else
++                {
++                    context.Rip = *(ULONG64 *)context.Rsp;
++                    context.Rsp += sizeof(ULONG64);
++                }
++            }
++        }
++        __EXCEPT_PAGE_FAULT
++        {
++        }
++        __ENDTRY
++        line[len] = 0;
++        TRACE_(vegas)( "thread %04lx:%s\n", HandleToULong( info.ClientId.UniqueThread ), line );
++    }
++    if (thread) NtClose( thread );
++#endif
++}
++
++
+ /******************************************************************************
+  *      RtlpWaitForCriticalSection   (NTDLL.@)
+  */
+ NTSTATUS WINAPI RtlpWaitForCriticalSection( RTL_CRITICAL_SECTION *crit )
+ {
+-    unsigned int timeout = 5;
++    unsigned int timeout = 5, waited = 0;
+ 
+     /* Don't allow blocking on a critical section during process termination */
+     if (RtlDllShutdownInProgress())
+@@ -310,15 +509,22 @@ NTSTATUS WINAPI RtlpWaitForCriticalSection( RTL_CRITICAL_SECTION *crit )
+ 
+     for (;;)
+     {
+-        NTSTATUS status = wait_semaphore( crit, timeout );
++        NTSTATUS status = wait_semaphore( crit, vegas_hack ? 500 : timeout * 1000 );
+ 
++        if (vegas_hack) vegas_set_stuck( status == WAIT_TIMEOUT ? crit : NULL );
+         if (status == STATUS_WAIT_0) break;
+         if (status != WAIT_TIMEOUT) return status;
++        if (vegas_hack)
++        {
++            if ((waited += 500) < timeout * 1000) continue;
++            waited = 0;
++        }
+ 
+         timeout = (TRACE_ON(relay) ? 300 : 60);
+ 
+         ERR( "section %p %s wait timed out in thread %04lx, blocked by %04lx, retrying (%u sec)\n",
+              crit, debugstr_a(crit_section_get_name(crit)), GetCurrentThreadId(), HandleToULong(crit->OwningThread), timeout );
++        if (vegas_hack) vegas_dump_threads();
+     }
+     if (crit_section_has_debuginfo( crit )) crit->DebugInfo->ContentionCount++;
+     return STATUS_SUCCESS;
+@@ -346,10 +552,7 @@ NTSTATUS WINAPI RtlpUnWaitCriticalSection( RTL_CRITICAL_SECTION *crit )
+ }
+ 
+ 
+-/******************************************************************************
+- *      RtlEnterCriticalSection   (NTDLL.@)
+- */
+-NTSTATUS WINAPI RtlEnterCriticalSection( RTL_CRITICAL_SECTION *crit )
++static inline NTSTATUS enter_critical_section( RTL_CRITICAL_SECTION *crit )
+ {
+     if (crit->SpinCount)
+     {
+@@ -387,6 +590,15 @@ done:
+ }
+ 
+ 
++/******************************************************************************
++ *      RtlEnterCriticalSection   (NTDLL.@)
++ */
++NTSTATUS WINAPI RtlEnterCriticalSection( RTL_CRITICAL_SECTION *crit )
++{
++    return enter_critical_section( crit );
++}
++
++
+ /******************************************************************************
+  *      RtlTryEnterCriticalSection   (NTDLL.@)
+  */
+@@ -447,6 +659,7 @@ NTSTATUS WINAPI RtlLeaveCriticalSection( RTL_CRITICAL_SECTION *crit )
+             RtlpUnWaitCriticalSection( crit );
+         }
+     }
++    if (vegas_stuck_count) vegas_end_poll( crit, __builtin_return_address(0) );
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -543,6 +756,18 @@ void WINAPI RtlAcquireSRWLockExclusive( RTL_SRWLOCK *lock )
+         } while (InterlockedCompareExchange( u.l, new.l, old.l ) != old.l);
+ 
+         if (!wait) return;
++        if (vegas_hack)
++        {
++            LARGE_INTEGER timeout = { .QuadPart = -200 * (LONGLONG)10000 };
++
++            if (vegas_stuck_count && vegas_borrow_mutex( lock, __builtin_return_address(0) ))
++            {
++                InterlockedExchangeAdd16( &u.s->exclusive_waiters, -2 );
++                return;
++            }
++            RtlWaitOnAddress( &u.s->owners, &new.s.owners, sizeof(short), &timeout );
++            continue;
++        }
+         RtlWaitOnAddress( &u.s->owners, &new.s.owners, sizeof(short), NULL );
+     }
+ }
