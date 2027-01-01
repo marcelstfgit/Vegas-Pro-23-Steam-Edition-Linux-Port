@@ -37,7 +37,7 @@ The installer copies your Proton 11.0-3 and replaces nine Wine files in the copy
 | `./instalar.py --pastas` | Also links Desktop, Documents, Downloads and media folders in VEGAS to your Linux folders |
 | `./instalar.py --sem-mascara` | Skips the AI Smart Mask conversion |
 
-Run it again after Steam updates or verifies VEGAS. The installer was tested on one computer, with Bazzite and a GeForce RTX 3060. VEGAS opened from the new setup and completed an automated editing round with GPU effects. Flatpak Steam, AMD and Intel cards have not been tested.
+Run it again after Steam updates or verifies VEGAS. In testing with a GeForce RTX 3060, VEGAS opened from the new setup and completed an automated editing round with GPU effects. Flatpak Steam, AMD and Intel cards have not been tested.
 
 ## Try the 16-second preview
 
@@ -47,7 +47,7 @@ Download **VEGAS.html** and open it in a browser. Pick a shot or drag the playhe
 
 ## Test results
 
-The December 31, 2026 tests used Bazzite, KDE, a GeForce RTX 3060 with 12 GB of VRAM and a custom build of Proton 11.0-3.
+The December 31, 2026 tests used KDE, a GeForce RTX 3060 with 12 GB of VRAM and a custom build of Proton 11.0-3.
 
 | Test | Observed behavior |
 | --- | --- |

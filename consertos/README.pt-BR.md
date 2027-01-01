@@ -41,7 +41,7 @@ Em 48 cliques sobre 4 imagens, a máscara coincidiu com a do modelo original em 
 
 ## Testes em 31/12/2026
 
-Bazzite, KDE, GeForce RTX 3060 de 12 GB, em uma cópia do programa.
+KDE, GeForce RTX 3060 de 12 GB, em uma cópia do programa.
 
 | Teste | Resultado |
 | --- | --- |
@@ -59,7 +59,7 @@ Bazzite, KDE, GeForce RTX 3060 de 12 GB, em uma cópia do programa.
 - O AI Smart Mask na precisão alta ainda pode fechar o VEGAS se o modelo não for convertido com o `mascara.py`.
 - O VEGAS guarda os quadros já desenhados na memória da placa e a enche em sessões longas. Ele solta essa memória quando falta espaço. Em um teste com 11,8 de 12 GB ocupados, o AI Smart Mask em alta precisão terminou e fez a máscara certa, mas a primeira análise levou cerca de 30 segundos em vez de 7.
 - A proteção contra a imagem vazia não chegou a ser acionada nos testes, embora a queda não tenha voltado.
-- O [instalador](../instalar.py) foi testado em um computador. Steam em Flatpak, placas AMD e Intel ainda não foram testadas.
+- O [instalador](../instalar.py) ainda não foi testado com a Steam em Flatpak nem com placas AMD e Intel.
 
 ## Compilar
 

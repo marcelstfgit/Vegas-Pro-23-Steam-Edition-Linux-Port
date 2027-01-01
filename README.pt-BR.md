@@ -37,7 +37,7 @@ O instalador copia o seu Proton 11.0-3 e troca nove arquivos do Wine na cópia. 
 | `./instalar.py --pastas` | Também liga Área de trabalho, Documentos, Downloads e as pastas de mídia do VEGAS às suas pastas do Linux |
 | `./instalar.py --sem-mascara` | Não converte o AI Smart Mask |
 
-Rode de novo depois que a Steam atualizar ou verificar o VEGAS. O instalador foi testado em um computador, com Bazzite e GeForce RTX 3060. O VEGAS abriu pela instalação nova e completou uma rodada automática de edição com efeitos na placa de vídeo. Steam em Flatpak, placas AMD e Intel ainda não foram testadas.
+Rode de novo depois que a Steam atualizar ou verificar o VEGAS. No teste com uma GeForce RTX 3060, o VEGAS abriu pela instalação nova e completou uma rodada automática de edição com efeitos na placa de vídeo. Steam em Flatpak, placas AMD e Intel ainda não foram testadas.
 
 ## Prévia de 16 segundos
 
@@ -47,7 +47,7 @@ A cena *Eclipse* demonstra uma montagem no navegador. Os resultados abaixo vêm 
 
 ## Resultados
 
-Os testes de 31 de dezembro de 2026 usaram Bazzite, KDE, GeForce RTX 3060 com 12 GB de memória de vídeo e uma versão personalizada do Proton 11.0-3.
+Os testes de 31 de dezembro de 2026 usaram KDE, GeForce RTX 3060 com 12 GB de memória de vídeo e uma versão personalizada do Proton 11.0-3.
 
 | Teste | Resultado observado |
 | --- | --- |

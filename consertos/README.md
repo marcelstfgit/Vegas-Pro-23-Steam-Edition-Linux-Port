@@ -45,7 +45,7 @@ Across 48 clicks on 4 images, the masks matched the original model by 99.97% at 
 
 ## Test results
 
-The December 31, 2026 tests ran on a separate copy of VEGAS under Bazzite and KDE, using a GeForce RTX 3060 with 12 GB of VRAM.
+The December 31, 2026 tests ran on a separate copy of VEGAS under KDE, using a GeForce RTX 3060 with 12 GB of VRAM.
 
 | Test | Result |
 | --- | --- |
@@ -65,7 +65,7 @@ The [editor test runner](../testes/robo/) also checks playback before export, af
 - AI Smart Mask at high precision can still crash VEGAS if the model has not been converted with `mascara.py`.
 - VEGAS keeps rendered frames in VRAM and fills the card during long sessions. It frees them when memory runs out. In a test with 11.8 of 12 GB in use, AI Smart Mask at high precision still finished and produced a correct mask, but the first analysis took about 30 seconds instead of 7.
 - The empty-frame guard did not trigger during testing. The original crash did not recur, so this test did not exercise the guard directly.
-- The [installer](../instalar.py) was tested on one computer. Flatpak Steam, AMD and Intel cards have not been tested.
+- The [installer](../instalar.py) has not been tested with Flatpak Steam or with AMD and Intel cards.
 
 ## Build environment
 
