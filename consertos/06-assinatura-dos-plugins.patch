@@ -1,0 +1,79 @@
+diff --git a/dlls/wintrust/softpub.c b/dlls/wintrust/softpub.c
+index 609d240..3bd6e43 100644
+--- a/dlls/wintrust/softpub.c
++++ b/dlls/wintrust/softpub.c
+@@ -801,8 +801,15 @@ static DWORD WINTRUST_VerifySigner(CRYPT_PROVIDER_DATA *data, DWORD signerIdx)
+ 
+     if (certInfo)
+     {
+-        PCCERT_CONTEXT subject = CertGetSubjectCertificateFromStore(
+-         data->pahStores[0], data->dwEncoding, certInfo);
++        PCCERT_CONTEXT subject = NULL;
++        DWORD i;
++
++        /* The signer certificate of a secondary (nested) signature lives in
++         * the store created from that signature's message, which is not the
++         * first one. */
++        for (i = 0; !subject && i < data->chStores; i++)
++            subject = CertGetSubjectCertificateFromStore(data->pahStores[i],
++             data->dwEncoding, certInfo);
+ 
+         if (subject)
+         {
+@@ -880,6 +887,42 @@ done:
+     data->psPfns->pfnFree(attrs);
+ }
+ 
++/* Make the secondary signature 'index' (1-based) the one being verified, as
++ * requested with WSS_VERIFY_SPECIFIC. */
++static DWORD select_secondary_signature(CRYPT_PROVIDER_DATA *data, DWORD index)
++{
++    CRYPT_PROVIDER_SIGSTATE *s = data->pSigState;
++    DWORD err;
++
++    if (index > s->cSecondarySigs)
++    {
++        WARN("Index %lu requested, but only %lu secondary signature(s).\n", index, s->cSecondarySigs);
++        return TRUST_E_NOSIGNATURE;
++    }
++
++    TRACE("Verifying secondary signature %lu.\n", index);
++
++    CryptMsgClose(data->hMsg);
++    data->hMsg = CryptMsgDuplicate(s->rhSecondarySigs[index - 1]);
++
++    if ((err = SOFTPUB_CreateStoreFromMessage(data)))
++        return err;
++
++    if (data->pPDSip)
++    {
++        data->psPfns->pfnFree(data->pPDSip->psIndirectData);
++        data->pPDSip->psIndirectData = NULL;
++        if ((err = SOFTPUB_DecodeInnerContent(data)))
++            return err;
++        if (data->pWintrustData->dwUnionChoice == WTD_CHOICE_FILE)
++            err = SOFTPUB_VerifyImageHash(data, data->pWintrustData->pFile->hFile);
++    }
++
++    if (!err)
++        s->dwCurrentIndex = index;
++    return err;
++}
++
+ HRESULT WINAPI SoftpubLoadSignature(CRYPT_PROVIDER_DATA *data)
+ {
+     DWORD err = ERROR_SUCCESS;
+@@ -912,6 +955,14 @@ HRESULT WINAPI SoftpubLoadSignature(CRYPT_PROVIDER_DATA *data)
+         {
+             if (data->pSigSettings->dwFlags & WSS_GET_SECONDARY_SIG_COUNT)
+                 data->pSigSettings->cSecondarySigs = data->pSigState->cSecondarySigs;
++            data->pSigSettings->dwVerifiedSigIndex = 0;
++            if (data->pSigSettings->dwFlags & WSS_VERIFY_SPECIFIC && data->pSigSettings->dwIndex)
++            {
++                if (!data->hMsg)
++                    err = TRUST_E_NOSIGNATURE;
++                else if (!(err = select_secondary_signature(data, data->pSigSettings->dwIndex)))
++                    data->pSigSettings->dwVerifiedSigIndex = data->pSigSettings->dwIndex;
++            }
+         }
+     }

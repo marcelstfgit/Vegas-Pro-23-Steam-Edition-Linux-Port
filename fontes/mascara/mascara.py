@@ -5,13 +5,13 @@ Makes the VEGAS Pro 23 AI Smart Mask lighter at "High, slow" precision.
   mascara.py aplicar "PASTA_DO_VEGAS/App/models"   converte o modelo e guarda o original ao lado
   mascara.py voltar  "PASTA_DO_VEGAS/App/models"   devolve o original
 
-Precisa de / requires: pip install onnx onnxruntime numpy
+Precisa de / requires: pip install onnx onnxruntime numpy   (o instalar.py já cuida disso / instalar.py does it for you)
 
 O modelo original usa números de 32 bits e pede cerca de 7 GB da placa de vídeo. Este programa fixa o
 tamanho interno da imagem, resolve de uma vez as contas de formato e passa os 32 blocos para 16 bits.
 O trecho final ("neck") eleva valores ao quadrado, passa de 65504 e por isso continua em 32 bits.
 """
-import os, sys, tempfile
+import os, shutil, sys, tempfile
 NOME, PESOS = 'sam_encoder_high.onnx', 'sam_encoder_data.bin'
 
 
@@ -24,7 +24,10 @@ def converte(origem, destino, tmp):
     o = n.output[0]; n.output[0] = o + '_livre'
     g.initializer.append(numpy_helper.from_array(np.array([1, 3, 1024, 1024], np.int64), 'forma_fixa'))
     g.node.insert(i + 1, helper.make_node('Reshape', [o + '_livre', 'forma_fixa'], [o], name='FormaFixa'))
-    os.symlink(os.path.abspath(f'{origem}/{PESOS}'), f'{tmp}/{PESOS}'); onnx.save(m, f'{tmp}/fixo.onnx')
+    # o onnxruntime recusa atalho para fora da pasta: liga o mesmo arquivo, ou copia se o disco não deixar
+    try: os.link(f'{origem}/{PESOS}', f'{tmp}/{PESOS}')
+    except OSError: shutil.copyfile(f'{origem}/{PESOS}', f'{tmp}/{PESOS}')
+    onnx.save(m, f'{tmp}/fixo.onnx')
     s = ort.SessionOptions(); s.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
     s.optimized_model_filepath = f'{tmp}/plano.onnx'; s.intra_op_num_threads = 2
     s.add_session_config_entry('session.optimized_model_external_initializers_file_name', 'plano.bin')

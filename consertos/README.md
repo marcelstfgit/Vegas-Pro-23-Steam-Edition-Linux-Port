@@ -11,6 +11,7 @@ These changes target the Wine tree from Proton 11.0-3, `proton-wine-11.0-3` at c
 | [03-opencl-placa-de-video.patch](03-opencl-placa-de-video.patch) | GPU effects via OpenCL and notification when work completes through `clSetEventCallback`. |
 | [04-tocar-depois-de-exportar.patch](04-tocar-depois-de-exportar.patch) | Playback after exporting audio or video on a computer with no microphone. |
 | [05-nome-ao-salvar.patch](05-nome-ao-salvar.patch) | The Save As window opened with the focus on “Copy media with project”, so typing a file name had no effect. The name field now gets the focus. |
+| [06-assinatura-dos-plugins.patch](06-assinatura-dos-plugins.patch) | VEGAS checks the second signature of its plugins and stopped with error -57. Wine now finds the certificate of that signature. |
 | [mascara.py](../fontes/mascara/mascara.py) | AI Smart Mask at high precision, which crashed the editor on a 12 GB graphics card. |
 | [nvcuda](../fontes/nvcuda/) and [msvcrt](../fontes/msvcrt/) | Modified Wine sources for GPU video decoding and a missing text function. |
 
@@ -62,9 +63,9 @@ The [editor test runner](../testes/robo/) also checks playback before export, af
 ## Known issues
 
 - AI Smart Mask at high precision can still crash VEGAS if the model has not been converted with `mascara.py`.
-- VRAM use grows during long sessions.
+- VEGAS keeps rendered frames in VRAM and fills the card during long sessions. It frees them when memory runs out. In a test with 11.8 of 12 GB in use, AI Smart Mask at high precision still finished and produced a correct mask, but the first analysis took about 30 seconds instead of 7.
 - The empty-frame guard did not trigger during testing. The original crash did not recur, so this test did not exercise the guard directly.
-- There is no installer for other machines yet. The `wintrust`, .NET 4.8 and NVDEC settings used on the test machine still need documentation.
+- The [installer](../instalar.py) was tested on one computer. Flatpak Steam, AMD and Intel cards have not been tested.
 
 ## Build environment
 
