@@ -1,31 +1,46 @@
-# VEGAS Pro 23 no Linux · Steam Edition
+# VEGAS Pro 23 Steam Edition on Linux
 
-[![Eclipse. Apresentação do projeto VEGAS Pro 23 no Linux com uma linha do tempo de quatro planos.](preview.jpg)](https://github.com/marcelstfgit/Vegas-Pro-23-Steam-Edition-Linux-Port/raw/refs/heads/main/VEGAS.html)
+**English** · [Português (Brasil)](README.pt-BR.md)
 
-**[Baixar a apresentação interativa](https://github.com/marcelstfgit/Vegas-Pro-23-Steam-Edition-Linux-Port/raw/refs/heads/main/VEGAS.html)** · [Resultados](#resultados) · [Arquivos da apresentação](docs/)
+[![Eclipse, a four-shot editing preview for the VEGAS Pro 23 compatibility project on Linux](preview.jpg)](https://github.com/marcelstfgit/Vegas-Pro-23-Steam-Edition-Linux-Port/raw/refs/heads/main/VEGAS.html)
 
-O projeto acompanha uma pergunta prática. Dá para abrir um projeto do VEGAS Pro 23 pelo Dolphin, editar o vídeo e voltar ao trabalho depois de trocar de janela no Linux?
+**[Download the interactive preview](https://github.com/marcelstfgit/Vegas-Pro-23-Steam-Edition-Linux-Port/raw/refs/heads/main/VEGAS.html)** · [Test results](#test-results) · [Wine patches](consertos/README.md) · [Known issues](consertos/README.md#known-issues)
 
-A edição da Steam roda em testes no Bazzite com uma GeForce RTX 3060 e uma versão personalizada do Proton 11.0-3. A compatibilidade ainda está em desenvolvimento.
+This project adapts Wine in Proton to run [VEGAS Pro 23 Steam Edition](https://store.steampowered.com/app/4006040/) on Linux. The patches address window visibility, file handling in KDE Dolphin, freezes during editing, OpenCL effects and playback after export.
 
-## Prévia de 16 segundos
+**Experimental build.** You need your own Steam copy of VEGAS. This repository contains patches, modified Wine sources, build scripts and tests. It does not distribute VEGAS or a ready-to-use installer.
 
-Abra o arquivo **VEGAS.html** no navegador. A cena *Eclipse* tem quatro trechos. Selecione um deles ou arraste o cursor para comparar o plano geral, o corte, a fusão e a mudança de cor. A barra de espaço controla a reprodução. A prévia funciona sem internet.
+## Try the 16-second preview
 
-A cena ilustra a montagem no navegador. Os testes abaixo foram executados no editor.
+Download **VEGAS.html** and open it in a browser. Pick a shot or drag the playhead to explore a wide shot, a cut, a dissolve and a color grade. Press Space to play or pause. The preview works offline. Switch to **PT-BR** at any point.
 
-## Resultados
+*Eclipse* is a browser demo. The results below come from separate tests in the editor.
 
-| Teste local | Resultado observado em 31/12/2026 |
+## Test results
+
+The December 31, 2026 tests used Bazzite, KDE, a GeForce RTX 3060 with 12 GB of VRAM and a custom build of Proton 11.0-3.
+
+| Test | Observed behavior |
 | --- | --- |
-| Abertura do editor | A janela principal ficou visível em **24 de 24** tentativas após o ajuste. Antes, ficava oculta em 3 de 24. |
-| Reprodução | 15 ciclos de reproduzir e parar na primeira execução da rodada 10. |
-| Linha do tempo | 20 aplicações da mesma transição e 20 operações de corte e exclusão nessa execução. |
-| Dolphin | Abertura de projetos `.veg` e localização da mídia na pasta configuradas no sistema de teste. |
-| Efeitos | Duas execuções completas na rodada 10. A terceira travou em Motion Blur. O teste isolado de Z-Depth registrou erro. |
+| Launch | The main window appeared on **24 of 24** launches after the fix. It had stayed hidden on 3 of 24. |
+| Editing | The first run of round 10 included 15 play/stop cycles, 20 applications of the same transition and 20 cut/delete operations. |
+| File handling | The test system could open `.veg` projects from Dolphin and reveal source media in its folder from VEGAS. |
+| Effects | Round 10 completed twice. The third run froze on Motion Blur, and a separate Z-Depth test reported an error. |
+| Freeze regression tests | **6 of 6** effect-switching runs and **57 of 57** combinations of transitions, video effects and audio effects completed during playback. |
+| Playback after export | Without a microphone, playback resumed after audio and video exports in every patched run. Every unpatched run failed. A connected microphone has yet to be tested. |
 
-## Sobre o projeto
+High-accuracy AI Smart Mask can still crash the editor. See the [technical notes](consertos/README.md) for what each patch changes, how the two deadlocks occur and which parts of the setup still need documentation.
 
-Iniciativa independente para quem já tem o [VEGAS Pro 23 Steam Edition](https://store.steampowered.com/app/4006040/). Esta publicação contém a apresentação e o registro dos testes. O aplicativo, os instaladores e os arquivos da Steam ficam fora do repositório.
+## Repository guide
 
-Para editar a apresentação, abra [docs/index.html](docs/index.html) na cópia local. Depois de uma alteração, rode `python3 empacotar.py` na raiz para gerar o arquivo único. A fonte [Inter](docs/assets/Inter-OFL.txt) acompanha a página sob a licença SIL Open Font License 1.1.
+| Path | Contents |
+| --- | --- |
+| [consertos/](consertos/README.md) | Four Wine patches, their test results and limitations |
+| [fontes/](fontes/) | Modified Wine source files for NVIDIA video decoding and text handling |
+| [construir/](construir/) | Build scripts for the original Fedora container |
+| [testes/](testes/) | Deadlock reproducer and editor test runner |
+| [docs/](docs/) | Source for the interactive preview |
+
+To edit the preview, open [docs/index.html](docs/index.html) locally. Run `python3 empacotar.py` from the repository root to rebuild the standalone HTML file.
+
+This is an independent compatibility project. The Wine patches and derivative sources are covered by the [LGPL 2.1 or later](consertos/LICENCA-LGPL-2.1.txt). The preview includes [Inter under the SIL Open Font License 1.1](docs/assets/Inter-OFL.txt).

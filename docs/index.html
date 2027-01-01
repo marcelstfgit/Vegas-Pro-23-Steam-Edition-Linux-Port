@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0b1016">
-<title>VEGAS Pro 23 no Linux · Steam Edition</title>
-<meta name="description" content="VEGAS Pro 23 Steam Edition no Bazzite. Conheça o projeto de compatibilidade via Proton e os resultados dos testes com a RTX 3060.">
+<title data-pt="VEGAS Pro 23 Steam Edition no Linux">VEGAS Pro 23 Steam Edition on Linux</title>
+<meta name="description" content="Wine patches and test results for VEGAS Pro 23 Steam Edition on Linux with Bazzite, Proton and a GeForce RTX 3060." data-pt-description="Patches do Wine e resultados dos testes do VEGAS Pro 23 Steam Edition no Linux com Bazzite, Proton e uma GeForce RTX 3060.">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="cinema.css">
 <svg width="0" height="0" aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
@@ -16,55 +16,66 @@
 <symbol id="git" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1A11 11 0 0 0 8.52 22.44c.55.11.76-.24.76-.53v-2.05c-3.09.66-3.73-1.3-3.73-1.3-.51-1.31-1.24-1.64-1.24-1.64-.99-.67.08-.67.08-.67 1.11.07 1.7 1.14 1.7 1.14.98 1.7 2.58 1.2 3.22.93.1-.72.39-1.2.7-1.48-2.45-.28-5.03-1.23-5.03-5.45 0-1.2.43-2.2 1.14-2.97-.12-.27-.5-1.41.11-2.94 0 0 .93-.3 3.03 1.13a10.5 10.5 0 0 1 5.52 0c2.11-1.43 3.02-1.13 3.02-1.13.61 1.53.23 2.67.12 2.94.72.77 1.14 1.77 1.14 2.97 0 4.24-2.58 5.17-5.05 5.44.4.34.76 1.02.76 2.06v3.02c0 .29.2.65.77.53A11 11 0 0 0 12 1Z"/></symbol>
 </defs></svg>
 <main>
-<section id="topo" aria-label="Apresentação">
-<div class="sky"><div id="scene"></div><div id="grade"></div><div class="shade"></div></div>
+<section id="topo" aria-labelledby="heading">
+<div class="sky" aria-hidden="true"><div id="scene"></div><div id="grade"></div><div class="shade"></div></div>
 <header class="wrap">
 <a class="logo" href="#topo"><svg aria-hidden="true"><use href="#emblem"/></svg>VEGAS <span>Linux Port</span></a>
-<nav><a href="#testes">Testes</a><a href="#projeto">Projeto</a><a href="https://github.com/marcelstfgit/Vegas-Pro-23-Steam-Edition-Linux-Port" class="github"><svg aria-hidden="true"><use href="#git"/></svg>GitHub<svg class="ar" aria-hidden="true"><use href="#arrow"/></svg></a></nav>
+<nav>
+<a href="#testes" data-pt="Testes">Test results</a>
+<a href="#projeto" data-pt="Projeto">About</a>
+<button id="language" type="button" hidden lang="pt-BR" aria-label="Mudar para português do Brasil">PT-BR</button>
+<a href="https://github.com/marcelstfgit/Vegas-Pro-23-Steam-Edition-Linux-Port" class="github"><svg aria-hidden="true"><use href="#git"/></svg>GitHub<svg class="ar" aria-hidden="true"><use href="#arrow"/></svg></a>
+</nav>
 </header>
 <div class="wrap content">
 <div class="hero">
-<p class="kicker"><b></b> STEAM EDITION <span></span> EM DESENVOLVIMENTO</p>
-<h1>VEGAS Pro 23<br>no Linux<span>.</span></h1>
-<p class="desc">Da primeira cena ao corte final. Acompanhe os testes de edição no Bazzite com Proton e uma GeForce RTX 3060.</p>
-<div class="actions"><button id="start"><svg aria-hidden="true"><use href="#play"/></svg><span>Reproduzir prévia</span></button>
-<a href="#testes">Ver resultados <span aria-hidden="true">↓</span></a></div>
+<p class="kicker"><b></b> STEAM EDITION <span></span><strong data-pt="EM DESENVOLVIMENTO">IN DEVELOPMENT</strong></p>
+<h1 id="heading">VEGAS Pro 23<br><strong data-pt="no Linux">on Linux</strong><span>.</span></h1>
+<p class="desc" data-pt="Do primeiro corte à reprodução após exportar. Veja como o VEGAS se saiu no Bazzite com Proton e uma GeForce RTX 3060.">From the first cut to playback after export. See how VEGAS performed on Bazzite with Proton and a GeForce RTX 3060.</p>
+<div class="actions"><button id="start"><svg aria-hidden="true"><use href="#play"/></svg><span>Play preview</span></button>
+<a href="#testes"><strong data-pt="Ver resultados">View results</strong> <span aria-hidden="true">↓</span></a></div>
 </div>
-<div class="edit" aria-label="Prévia interativa de montagem">
+<div class="edit" role="group" aria-label="Interactive editing preview" data-pt-label="Prévia interativa de montagem">
 <div class="bar">
-<button id="transport" aria-label="Reproduzir prévia"><svg aria-hidden="true"><use href="#play"/></svg></button>
-<time id="tc">00:00:00:00</time>
+<button id="transport" aria-label="Play preview"><svg aria-hidden="true"><use href="#play"/></svg></button>
+<span id="tc">00:00:00:00</span>
 <span class="sep"></span>
-<span class="clip"><strong>Eclipse</strong><span> / </span> Estudo de montagem</span>
+<span class="clip"><strong>Eclipse</strong><span> / </span><b data-pt="Estudo de montagem">Editing study</b></span>
 <span class="fr">24 FPS</span>
 </div>
 <div class="tracks">
 <div class="scale" aria-hidden="true"><span>00:00</span><span>00:04</span><span>00:08</span><span>00:12</span><span>00:16</span></div>
 <div class="cuts">
-<button class="take" data-frame="0" aria-pressed="true"><i></i><span>01 <b>Plano geral</b></span></button>
-<button class="take" data-frame="96" aria-pressed="false"><i></i><span>02 <b>Corte</b></span></button>
-<button class="take" data-frame="192" aria-pressed="false"><i></i><span>03 <b>Fusão</b></span></button>
-<button class="take" data-frame="288" aria-pressed="false"><i></i><span>04 <b>Cor</b></span></button>
+<button class="take" data-frame="0" aria-pressed="true"><i></i><span>01 <b data-pt="Plano geral">Wide shot</b></span></button>
+<button class="take" data-frame="96" aria-pressed="false"><i></i><span>02 <b data-pt="Corte">Cut</b></span></button>
+<button class="take" data-frame="192" aria-pressed="false"><i></i><span>03 <b data-pt="Fusão">Dissolve</b></span></button>
+<button class="take" data-frame="288" aria-pressed="false"><i></i><span>04 <b data-pt="Cor">Grade</b></span></button>
 </div>
 <div class="cursor"></div>
-<input type="range" id="scrub" aria-label="Quadro da prévia" min="0" max="383" step="1" value="0">
+<input type="range" id="scrub" aria-label="Preview frame" data-pt-label="Quadro da prévia" min="0" max="383" step="1" value="0">
 </div>
 </div>
 </div>
 </section>
 <section class="wrap panel" id="testes">
-<div><p class="kicker"><b></b> BAZZITE · RTX 3060</p><h2>Na bancada<span>.</span></h2><p>O que aconteceu ao abrir, editar e revisar um projeto no VEGAS Pro 23 da Steam com a versão de teste do Proton.</p></div>
+<div><p class="kicker"><b></b> BAZZITE · RTX 3060</p>
+<h2><strong data-pt="Na bancada">Test results</strong><span>.</span></h2>
+<p data-pt="Testes de 31 de dezembro de 2026 no editor da Steam com KDE, Proton 11.0-3 personalizado e 12 GB de memória de vídeo.">Tested on December 31, 2026 with the Steam edition of VEGAS, KDE, a custom build of Proton 11.0-3 and 12 GB of VRAM.</p></div>
 <div class="tests">
-<article><div><h3>Inicialização</h3><p>A janela principal apareceu nas 24 tentativas após o ajuste. Antes, ficava oculta em 3 de 24.</p></div><em>24 / 24</em></article>
-<article><div><h3>Montagem e reprodução</h3><p>Uma sequência completa incluiu 15 ciclos de reprodução e pausa, 20 aplicações da mesma transição e 20 operações de corte e exclusão.</p></div><em>Concluído</em></article>
-<article><div><h3>Integração com o Dolphin</h3><p>Abra um projeto .veg pelo gerenciador de arquivos ou localize a mídia na pasta pelo próprio editor.</p></div><em>Configurado</em></article>
-<article><div><h3>Efeitos em sequência</h3><p>Duas execuções da rodada 10 chegaram ao fim. Na terceira, o editor travou com Motion Blur. O teste isolado de Z-Depth também registrou erro.</p></div><em class="warn">Em revisão</em></article>
+<article><div><h3 data-pt="Inicialização">Launch</h3><p data-pt="A janela principal apareceu em todas as 24 tentativas após o ajuste. Antes, ficava oculta em 3 de 24.">The main window appeared on all 24 launches after the fix. It previously stayed hidden on 3 of 24.</p></div><em>24 / 24</em></article>
+<article><div><h3 data-pt="Montagem e reprodução">Editing and playback</h3><p data-pt="Uma execução incluiu 15 ciclos de reprodução e parada, 20 aplicações da mesma transição e 20 operações de corte e exclusão.">One run included 15 play/stop cycles, 20 applications of the same transition and 20 cut/delete operations.</p></div><em data-pt="Concluído">Completed</em></article>
+<article><div><h3 data-pt="Integração com o Dolphin">Dolphin integration</h3><p data-pt="O sistema de teste abriu projetos .veg pelo Dolphin e localizou a mídia na pasta a partir do editor.">Dolphin opened .veg projects in VEGAS. The editor could also show the source media in Dolphin.</p></div><em data-pt="Configurado">Configured</em></article>
+<article><div><h3 data-pt="Travamentos na edição">Editing freezes</h3><p data-pt="As seis trocas de efeitos e as 57 combinações de transições e efeitos de áudio e vídeo foram concluídas durante a reprodução.">Switching effects worked in all six runs. All 57 combinations of transitions, video effects and audio effects completed during playback.</p></div><em>57 / 57</em></article>
+<article><div><h3 data-pt="Reprodução após exportar">Playback after export</h3><p data-pt="Sem microfone, o vídeo voltou a tocar após exportar áudio e vídeo em todos os testes com o ajuste. Falta testar com microfone conectado.">With no microphone connected, playback resumed after every audio and video export with the patch. Playback with a microphone connected still needs testing.</p></div><em data-pt="Sem microfone">No mic</em></article>
+<article><div><h3 data-pt="Efeitos em sequência">Effect sequences</h3><p data-pt="Duas execuções da rodada 10 chegaram ao fim. A terceira travou no Motion Blur. O teste isolado de Z-Depth registrou um erro.">Two runs of round 10 finished. The third froze on Motion Blur. A separate Z-Depth test reported an error.</p></div><em class="warn" data-pt="Em revisão">Under review</em></article>
 </div>
 </section>
 <section id="projeto" class="wrap panel">
-<div><p class="kicker"><b></b> STEAM · 4006040</p><h2>O projeto<span>.</span></h2></div>
-<div><p>Esta é uma iniciativa independente de compatibilidade para quem já possui o VEGAS Pro 23 Steam Edition. Os testes usam o Proton Vegas (NVIDIA), baseado no Proton 11.0-3.</p><p>A prévia de Eclipse foi criada para esta página. Os resultados vêm de testes locais no editor. Esta edição do repositório reúne a apresentação e as notas de teste.</p>
-<a class="read" href="https://github.com/marcelstfgit/Vegas-Pro-23-Steam-Edition-Linux-Port#readme">Ler no GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
+<div><p class="kicker"><b></b> STEAM · 4006040</p><h2><strong data-pt="O projeto">About</strong><span>.</span></h2></div>
+<div>
+<p data-pt="Este projeto independente de compatibilidade é para quem já possui o VEGAS Pro 23 Steam Edition. Os testes usam o Proton Vegas (NVIDIA), baseado no Proton 11.0-3.">This independent compatibility project is for owners of VEGAS Pro 23 Steam Edition. The tests use Proton Vegas (NVIDIA), based on Proton 11.0-3.</p>
+<p data-pt="A cena Eclipse foi criada para esta demonstração no navegador. Os resultados vêm de testes locais no editor. O repositório contém patches do Wine, fontes e testes. O VEGAS e o instalador não estão incluídos.">Eclipse is a browser preview created for this page. The results come from separate tests in the editor. The repository includes Wine patches, source files and tests. VEGAS and an installer are not included.</p>
+<a class="read" href="https://github.com/marcelstfgit/Vegas-Pro-23-Steam-Edition-Linux-Port#readme"><strong data-pt="Ler no GitHub">Read on GitHub</strong> <svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
 </section>
 </main>
 <script src="montagem.js"></script>

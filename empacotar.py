@@ -1,4 +1,4 @@
-"""Empacota a demonstração para abrir offline, com a licença da fonte."""
+"""Build the standalone bilingual preview with the font license embedded."""
 from base64 import b64encode
 from pathlib import Path
 
@@ -20,7 +20,7 @@ def build():
     page = page.replace('<link rel="stylesheet" href="cinema.css">', '<style>/*\n' + license_text + '\n*/\n' + css + '</style>')
     page = page.replace('<script src="montagem.js"></script>', '<script>\n' + js + '\n</script>')
     if 'url(assets/' in page or 'src="montagem.js"' in page or '<link rel="stylesheet"' in page:
-        raise ValueError('A página ainda pede um arquivo local')
+        raise ValueError('The preview still references a local asset')
     (ROOT / 'VEGAS.html').write_text(page, encoding='utf-8')
 
 if __name__ == '__main__':

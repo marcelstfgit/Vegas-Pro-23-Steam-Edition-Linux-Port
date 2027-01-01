@@ -4,6 +4,17 @@
   const start = $('start'), transport = $('transport'), scrub = $('scrub');
   const takes = Array.from(document.querySelectorAll('.take'));
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const language = $('language');
+  const copy = Array.from(document.querySelectorAll('[data-pt]'), el => [el, el.textContent]);
+  const labels = Array.from(document.querySelectorAll('[data-pt-label]'), el => [el, el.getAttribute('aria-label')]);
+  const description = document.querySelector('meta[name="description"]');
+  const enDescription = description.content;
+  const readme = document.querySelector('.read');
+  const enUrl = readme.href;
+  const actions = {
+    en: ['Play preview', 'Pause preview', 'Resume preview', 'Replay preview'],
+    'pt-BR': ['Reproduzir prévia', 'Pausar prévia', 'Continuar prévia', 'Rever prévia']
+  };
   const fps = 24, last = 383;
   let frame = 0, playing = false, since = 0, request = 0;
   const two = n => String(n).padStart(2,'0');
@@ -35,12 +46,30 @@
     cancelAnimationFrame(request);
     playing=on;
     if (on && frame===last) draw(0);
-    const label = on?'Pausar prévia':frame===last?'Rever prévia':frame===0?'Reproduzir prévia':'Continuar prévia';
-    start.querySelector('span').textContent = label;
-    transport.setAttribute('aria-label', label);
+    showAction();
     for (const b of [start,transport]) b.querySelector('use').setAttribute('href',on?'#pause':'#play');
     if(on) {since=performance.now()-frame*1000/fps; request=requestAnimationFrame(tick);}
   }
+  function showAction() {
+    const index = playing ? 1 : frame === last ? 3 : frame === 0 ? 0 : 2;
+    const label = actions[document.documentElement.lang][index];
+    start.querySelector('span').textContent = label;
+    transport.setAttribute('aria-label', label);
+  }
+  function changeLanguage(pt) {
+    document.documentElement.lang = pt ? 'pt-BR' : 'en';
+    for (const [el, en] of copy) el.textContent = pt ? el.dataset.pt : en;
+    for (const [el, en] of labels) el.setAttribute('aria-label', pt ? el.dataset.ptLabel : en);
+    description.content = pt ? description.dataset.ptDescription : enDescription;
+    language.textContent = pt ? 'EN' : 'PT-BR';
+    language.lang = pt ? 'en' : 'pt-BR';
+    language.setAttribute('aria-label', pt ? 'Switch to English' : 'Mudar para português do Brasil');
+    readme.href = pt ? enUrl.replace('#readme','/blob/main/README.pt-BR.md') : enUrl;
+    showAction();
+    draw(frame);
+  }
+  language.addEventListener('click', () => changeLanguage(document.documentElement.lang === 'en'));
+  language.hidden = false;
   for (const b of [start,transport]) b.addEventListener('click',()=>setPlay(!playing));
   takes.forEach(b=>b.addEventListener('click',()=>{draw(Number(b.dataset.frame));setPlay(false);}));
   scrub.addEventListener('input',()=>{draw(Number(scrub.value));setPlay(false);});
@@ -50,5 +79,5 @@
       e.preventDefault();setPlay(!playing);
     }
   });
-  draw(0);
+  changeLanguage(new URLSearchParams(location.search).get('lang') === 'pt-BR');
 })();
