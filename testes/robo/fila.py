@@ -3,7 +3,7 @@
 import os,re,sys,json,glob,time,shutil,hashlib,subprocess,datetime
 H=os.path.expanduser('~'); K=H+'/.local/state/vegas23'; M=K+'/mesa'; S=M+'/saida'; W=K+'/proton-ensaio/files/lib/wine'
 Q=M+'/quebras.json'; EST=M+'/estado.json'; REL=M+'/relatorio.md'; PARE=M+'/pare-fila'
-PECAS=['x86_64-windows/ntdll.dll','x86_64-windows/opencl.dll','x86_64-unix/opencl.so','x86_64-unix/winepulse.so']
+PECAS=['x86_64-windows/ntdll.dll','x86_64-windows/comdlg32.dll','x86_64-windows/opencl.dll','x86_64-unix/opencl.so','x86_64-unix/winepulse.so']
 longa=[(f'Rodada longa {a} a {a+9}',f'mistura {a} {a+9}',60) for a in range(17,67,10)]
 PLANOS={'rapido':[('Tocar depois de exportar','tocar exporta2',60),('Congelamento 1','vaza',30),('Sequência da Squeeze','mistura 37 43',60)],
  'completo':[('Tocar depois de exportar','tocar exporta2',60),('AI Z-Depth','so AI Z-Depth',115),('AI Smart Mask','so AI Smart Mask 2.0',115)]+[(f'Congelamento {i}','vaza',30) for i in range(1,7)]+longa+[('Sequência da Squeeze','mistura 37 43',60)]}
@@ -149,7 +149,7 @@ def main(plano):
         if parou: break
     if hashes()!=E['pecas']: parou=parou or 'as peças mudaram durante o teste'
     bons=sum(f['resultado'].startswith('passou') for f in E['feitas']); tudo=not parou and len(E['feitas'])==E['total'] and not any(f['bloqueia'] for f in E['feitas'])
-    if tudo and plano=='completo':
+    if tudo and plano in ('completo','rapido'):
         grava(M+'/aprovado.json',dict(quando=time.strftime('%d/%m/%Y %H:%M'),pecas=E['pecas']))
     diz(('parou: '+parou) if parou else f"terminou, {bons} de {E['total']} etapas passaram",'')
     sh('notify-send','-h','boolean:suppress-sound:true','Testes do VEGAS',E['situacao'])

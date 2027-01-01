@@ -29,7 +29,7 @@ Os testes de 31 de dezembro de 2026 usaram Bazzite, KDE, GeForce RTX 3060 com 12
 | Testes de travamento | Passaram **6 de 6** repetições da troca de efeitos e **57 de 57** combinações de transições e efeitos de vídeo e áudio durante a reprodução. |
 | Reprodução após exportar | Sem microfone, o vídeo voltou a tocar em todas as tentativas após exportar áudio e vídeo com o ajuste. Sem o ajuste, falhou em todas. Falta testar com o microfone ligado. |
 
-O AI Smart Mask em alta precisão ainda pode fechar o editor. As [notas técnicas](consertos/README.pt-BR.md) explicam cada alteração, a origem dos dois bloqueios e quais etapas de configuração ainda precisam ser documentadas.
+O AI Smart Mask em alta precisão precisa da conversão do modelo descrita nas notas técnicas. As [notas técnicas](consertos/README.pt-BR.md) explicam cada alteração, a origem dos três bloqueios e quais etapas de configuração ainda precisam ser documentadas.
 
 ## Arquivos do projeto
 

@@ -29,7 +29,7 @@ The December 31, 2026 tests used Bazzite, KDE, a GeForce RTX 3060 with 12 GB of 
 | Freeze regression tests | **6 of 6** effect-switching runs and **57 of 57** combinations of transitions, video effects and audio effects completed during playback. |
 | Playback after export | Without a microphone, playback resumed after audio and video exports in every patched run. Every unpatched run failed. A connected microphone has yet to be tested. |
 
-High-accuracy AI Smart Mask can still crash the editor. See the [technical notes](consertos/README.md) for what each patch changes, how the two deadlocks occur and which parts of the setup still need documentation.
+AI Smart Mask at high precision needs the model conversion described in the technical notes. See the [technical notes](consertos/README.md) for what each patch changes, how the three deadlocks occur and which parts of the setup still need documentation.
 
 ## Repository guide
 

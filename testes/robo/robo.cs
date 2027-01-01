@@ -15,6 +15,13 @@ public class EntryPoint {
     e1=vt.AddVideoEvent(Timecode.FromSeconds(0),Timecode.FromSeconds(5)); e1.AddTake(m.GetVideoStreamByIndex(0));
     e2=vt.AddVideoEvent(Timecode.FromSeconds(3),Timecode.FromSeconds(5)); e2.AddTake(m.GetVideoStreamByIndex(0)).Offset=Timecode.FromSeconds(9);
     a1=at.AddAudioEvent(Timecode.FromSeconds(0),Timecode.FromSeconds(8)); a1.AddTake(m.GetAudioStreamByIndex(0)); }
+  void Vitrine(Dictionary<string,PlugInNode> d,List<string> o){ v.Project.Tracks.Clear(); string P0=@"Z:\home\USUARIO\vegas23\mesa\vitrine\";
+    var va=new VideoTrack(); v.Project.Tracks.Add(va); var vb=new VideoTrack(); v.Project.Tracks.Add(vb); var tr=new AudioTrack(); v.Project.Tracks.Add(tr); va.Name="Detalhes"; vb.Name="Abertura"; tr.Name="Trilha";
+    var M=new Dictionary<string,Media>(); foreach(var n in new[]{"Horizonte","Montanhas","Rio","Eclipse"}) M[n]=new Media(P0+n+".mp4"); var som=new Media(P0+"Trilha.wav");
+    string[] ordem={"Montanhas","Horizonte","Rio","Eclipse","Horizonte","Montanhas","Eclipse","Rio"}; double p=0; int i=0;
+    foreach(var n in ordem){ var e=vb.AddVideoEvent(Timecode.FromSeconds(p),Timecode.FromSeconds(15)); e.AddTake(M[n].GetVideoStreamByIndex(0)); if(i==1||i==4) foreach(var k in o) if(k.StartsWith("video")&&d[k].Name=="Color Grading"){ e.Effects.Add(new Effect(d[k])); break; } if(i++>0) e.FadeIn.Length=Timecode.FromSeconds(3); p+=12; }
+    double[] s={18,44,70}; string[] q={"Eclipse","Montanhas","Horizonte"}; for(i=0;i<3;i++){ var e=va.AddVideoEvent(Timecode.FromSeconds(s[i]),Timecode.FromSeconds(11)); e.AddTake(M[q[i]].GetVideoStreamByIndex(0)); e.FadeIn.Length=Timecode.FromSeconds(1.5); e.FadeOut.Length=Timecode.FromSeconds(1.5); }
+    var au=tr.AddAudioEvent(Timecode.FromSeconds(0),Timecode.FromSeconds(99)); au.AddTake(som.GetAudioStreamByIndex(0)); v.Transport.CursorPosition=Timecode.FromSeconds(23); v.UpdateUI(); Espera(2500); }
   void Presets(Effect f,double s,int max){ int i=0; foreach(EffectPreset p in f.Presets){ if(i++>=max) break; P("ajuste pronto "+p.Name); f.Preset=p.Name; Foto("desenha ajuste "+i,s);} }
   void Testa(string tipo,PlugInNode n){
     if(tipo=="transicao"){
@@ -73,6 +80,14 @@ public class EntryPoint {
   void TocaMede(string q,double s){ P("tenta "+q); string e=""; try{ v.Transport.CursorPosition=Timecode.FromSeconds(s); v.Transport.Play(); }catch(Exception x){ e=" erro "+x.GetType().Name; } Espera(1500); bool on=false; try{ on=v.Transport.IsPlaying; }catch(Exception){} L("tocar.txt",q+"|"+(on?"tocou":"NAO tocou")+e); try{ v.Transport.Stop(); }catch(Exception){} Espera(600); }
   void Video(string nome){ P("exporta video "+nome); foreach(Renderer q in v.Renderers){ string z=q.FileTypeName; if(!(z.Contains("AVC")||z.Contains("HEVC"))) continue; foreach(RenderTemplate t in q.Templates){ if(!t.IsValid()) continue; string x=t.Name; if(!x.Contains("1080")||x.Contains("4K")) continue; L("tocar.txt","modelo de video|"+z+" / "+x); var st=v.Render(B+@"..\sons\"+nome+".mp4",t,Timecode.FromSeconds(1),Timecode.FromSeconds(1)); L("tocar.txt","exportar video|"+st); return; } } L("tocar.txt","exportar video|sem modelo"); }
   static System.Windows.Forms.Timer relogio; // continua depois que o roteiro termina
+  // vigia: anota em mudou.txt cada mudança do projeto feita com a mão
+  System.Windows.Forms.Timer vigia; string Foto2(){ var b=new System.Text.StringBuilder(); try{ foreach(Track k in v.Project.Tracks){ b.Append(k.IsVideo()?"V":"A"); foreach(TrackEvent e in k.Events){ b.AppendFormat("[{0:0.00}+{1:0.00}",e.Start.ToMilliseconds()/1000,e.Length.ToMilliseconds()/1000); if(e.Selected) b.Append("*"); var ve=e as VideoEvent; if(ve!=null){ if(ve.Effects.Count>0) b.Append(" fx"+ve.Effects.Count+":"+ve.Effects[ve.Effects.Count-1].PlugIn.Name); if(ve.FadeIn.Transition!=null) b.Append(" tr:"+((Effect)ve.FadeIn.Transition).PlugIn.Name); } b.Append("]"); } b.Append(" "); } b.Append("| cursor "+(v.Transport.CursorPosition.ToMilliseconds()/1000).ToString("0.00")+(v.Transport.IsPlaying?" tocando":"")); }catch(Exception x){ b.Append("erro "+x.GetType().Name); } return b.ToString(); }
+  void Vigia(){ string u=""; vigia=new System.Windows.Forms.Timer(); vigia.Interval=150; vigia.Tick+=delegate{ string a=Foto2(); if(a!=u){ u=a; L("mudou.txt",DateTime.Now.ToString("HH:mm:ss.fff")+" "+a); } }; vigia.Start(); }
+  Dictionary<string,PlugInNode> gd; List<string> go; void Maos(Dictionary<string,PlugInNode> d,List<string> o,string ef){ gd=d; go=o; v.Project.Tracks.Clear(); string P0=@"Z:\home\USUARIO\vegas23\mesa\vitrine\"; vt=new VideoTrack(); v.Project.Tracks.Add(vt); at=new AudioTrack(); v.Project.Tracks.Add(at);
+    var h=new Media(P0+"Horizonte.mp4"); var ec=new Media(P0+"Eclipse.mp4"); var so=new Media(P0+"Trilha.wav"); e1=vt.AddVideoEvent(Timecode.FromSeconds(0),Timecode.FromSeconds(15)); e1.AddTake(h.GetVideoStreamByIndex(0)); e2=vt.AddVideoEvent(Timecode.FromSeconds(12),Timecode.FromSeconds(15)); e2.AddTake(ec.GetVideoStreamByIndex(0)); e2.FadeIn.Length=Timecode.FromSeconds(3); a1=at.AddAudioEvent(Timecode.FromSeconds(0),Timecode.FromSeconds(27)); a1.AddTake(so.GetAudioStreamByIndex(0));
+    if(ef.Contains(";")){ vt.Events.Clear(); string[] m=ef.StartsWith("Scene Detection;")?new[]{"Cenas","Eclipse"}:new[]{"Horizonte","Eclipse","Rio","Montanhas"}; int q=0; foreach(string nx in ef.Split(';')){ var md=new Media(P0+m[q%m.Length]+".mp4"); var e=vt.AddVideoEvent(Timecode.FromSeconds(q*12),Timecode.FromSeconds(11)); e.AddTake(md.GetVideoStreamByIndex(0)); q++; foreach(var k in o) if(k.StartsWith("video")&&d[k].Name==nx){ e.Effects.Add(new Effect(d[k])); break; } } }
+    else if(ef!="") foreach(var k in o) if(k.StartsWith("video")&&d[k].Name==ef){ var f=new Effect(d[k]); e1.Effects.Add(f); if(f.IsOFX) foreach(OFXParameter p in f.OFXEffect.Parameters) L("controles.txt",ef+" | "+p.Name+" | "+p.Label+" | "+p.ParameterType+" | "+p.Enabled); break; }
+    v.Transport.CursorPosition=Timecode.FromSeconds(4); v.UpdateUI(); Espera(800); Vigia(); }
   void Relogio(){ string u=""; relogio=new System.Windows.Forms.Timer(); relogio.Interval=250; relogio.Tick+=delegate{ string a; try{ a=v.Transport.IsPlaying?"tocando":"parado"; }catch(Exception x){ a="erro "+x.GetType().Name; } if(a!=u){ u=a; L("estado.txt",DateTime.Now.ToString("HH:mm:ss.fff")+" "+a+" cursor "+v.Transport.CursorPosition.ToMilliseconds()); } }; relogio.Start(); }
   void Exporta2(){ Monta(); Ve(1); TocaMede("antes de exportar",.5); Som("exp2"); TocaMede("depois de exportar o som",.5); Video("exp3"); TocaMede("depois de exportar video",.5); }
   void Exporta(){ Monta(); Ve(1); Som("exp1"); TocaMede("exportou o som sem ter tocado antes",.5); Ve(1.3); TocaMede("de novo, depois de mover o cursor",.5); Espera(5000); TocaMede("de novo, 5 s depois",.5);
@@ -98,7 +113,7 @@ public class EntryPoint {
         else continue; q++; if(q%8==1&&q<60) F2(nm+"_c"+q,s);
       }catch(Exception x){ L("notas.txt",k+"|"+passo+" ["+nome+"]|"+x.GetType().Name+" "+x.Message.Replace("\r","").Replace("\n"," ")); } }
     F2(nm+"_cz",s); if(calma){ P("espera 20 s"); Espera(20000); } Toca("toca",s,400); L("notas.txt",k+"|controles "+q);
-    if(so2){ for(int vz=1;vz<4;vz++) TocaMede("de novo, vez "+vz,.5); e1.Effects.Clear(); Ve(1); TocaMede("efeito removido",.5); v.NewProject(false,false); Espera(800); Monta(); Ve(1); TocaMede("projeto novo",.5); } }
+    if(so2){ for(int vz=1;vz<4;vz++) TocaMede("de novo, vez "+vz,.5); e1.Effects.Clear(); Ve(1); TocaMede("efeito removido",.5); } }
   // --- tudo junto, editando com o video tocando
   void Mistura(int sem,Dictionary<string,PlugInNode> d,List<string> o){
     var r=new Random(sem); var T=new List<PlugInNode>(); var V=new List<PlugInNode>(); var A=new List<PlugInNode>(); var G=new List<PlugInNode>();
@@ -123,10 +138,11 @@ public class EntryPoint {
       if(i%15==14){ P(i+" parar"); v.Transport.Stop(); v.Transport.CursorPosition=Timecode.FromMilliseconds(6000*r.NextDouble()); }
       Espera(60+r.Next(260)); P(i+" ok"); }
     P("parar"); v.Transport.Stop(); Espera(100); P("limpa"); v.Project.Tracks.Clear(); Espera(100); }
+  int pausa=4500;
   void Vaza(Dictionary<string,PlugInNode> d,List<string> o){
     var V=new List<PlugInNode>(); PlugInNode sl=null; var T=new List<PlugInNode>(); foreach(var k in o){ if(k.StartsWith("video")&&!d[k].Name.StartsWith("AI ")) V.Add(d[k]); if(k.StartsWith("transicao")){ T.Add(d[k]); if(d[k].Name=="Slide") sl=d[k]; } }
     Action<double> Ver=delegate(double t){ v.Transport.CursorPosition=Timecode.FromSeconds(t); v.UpdateUI(); Espera(130); };
-    Action<string> G=delegate(string g){ v.Transport.Stop(); Espera(4500); P("## "+g); Espera(300); };
+    Action<string> G=delegate(string g){ v.Transport.Stop(); Espera(pausa); P("## "+g); Espera(300); };
     Monta(); Ver(1); G("base");
     for(int i=0;i<15;i++){ v.Transport.CursorPosition=Timecode.FromSeconds(i%5); v.Transport.Play(); Espera(300); v.Transport.Stop(); } G("tocar e parar x15");
     e2.FadeIn.Length=Timecode.FromSeconds(2); for(int i=0;i<20;i++){ e2.FadeIn.Transition=new Effect(sl); Ver(3.5+i%5*0.2); e2.FadeIn.RemoveTransition(); } G("mesma transicao x20");
@@ -137,6 +153,17 @@ public class EntryPoint {
     for(int i=0;i<20;i++){ e1.Split(Timecode.FromSeconds(1)); Ver(1.2); vt.Events.RemoveAt(1); e1.Length=Timecode.FromSeconds(4); Ver(1); } G("cortar e apagar x20");
     for(int i=0;i<20;i++){ var md=new Media(d[o.Find(x=>x.StartsWith("gerador"))]); var e=vt.AddVideoEvent(Timecode.FromSeconds(9),Timecode.FromSeconds(2)); e.AddTake(md.GetVideoStreamByIndex(0)); Ver(9.5); vt.Events.Remove(e); } G("gerador x20");
     v.NewProject(false,false); G("projeto novo"); }
+  // troca de projeto com efeito na tela, sem pausa, por s segundos
+  void Novo(Dictionary<string,PlugInNode> d,List<string> o,string q){ int s=int.Parse(q.Split(' ')[0]); string so=q.Contains(" ")?q.Substring(q.IndexOf(' ')+1):""; var V=new List<PlugInNode>(); var Ge=new List<PlugInNode>(); foreach(var k in o){ if(k.StartsWith("video")&&!d[k].Name.StartsWith("AI ")&&d[k].IsOFX&&(so==""||so.Contains(d[k].Name))) V.Add(d[k]); if(k.StartsWith("gerador")) Ge.Add(d[k]); }
+    var r=new Random(3); var fim=DateTime.Now.AddSeconds(s); int n=0,ok=0; while(DateTime.Now<fim){ n++; P("volta "+n); try{ m=null; Monta(); var ef=V[n%V.Count]; P("volta "+n+" "+ef.Name); e1.Effects.Add(new Effect(ef)); var g=new Media(Ge[n%Ge.Count]); var e=vt.AddVideoEvent(Timecode.FromSeconds(9),Timecode.FromSeconds(2)); e.AddTake(g.GetVideoStreamByIndex(0));
+        foreach(double t in new[]{1.0,9.5,3.5,r.NextDouble()*3}){ v.Transport.CursorPosition=Timecode.FromSeconds(t); v.UpdateUI(); Espera(n%3==0?10:90); } P("volta "+n+" novo"); v.NewProject(false,false); ok++; }catch(Exception x){ L("falhas.txt","volta "+n+" "+passo+" "+x.GetType().Name+" "+x.Message); Espera(200); } }
+    L("voltas.txt",n+" com "+ok+" projetos novos"); }
+  // um efeito que segura a placa pede quadros novos enquanto outros são devolvidos: repete sem pausa por s segundos
+  void Quadro(Dictionary<string,PlugInNode> d,List<string> o,int s){ var V=new List<PlugInNode>(); var Ge=new List<PlugInNode>(); var T=new List<PlugInNode>(); foreach(var k in o){ if(k.StartsWith("video")&&!d[k].Name.StartsWith("AI ")&&d[k].IsOFX) V.Add(d[k]); if(k.StartsWith("gerador")) Ge.Add(d[k]); if(k.StartsWith("transicao")) T.Add(d[k]); }
+    Monta(); e2.FadeIn.Length=Timecode.FromSeconds(2); var r=new Random(7); var fim=DateTime.Now.AddSeconds(s); int n=0; Action<double,int> Ver=delegate(double t,int ms){ v.Transport.CursorPosition=Timecode.FromSeconds(t); v.UpdateUI(); Espera(ms); };
+    while(DateTime.Now<fim){ n++; try{ if(n%5==1) P("volta "+n); if(n%3==0){ e1.Effects.Clear(); e1.Effects.Add(new Effect(V[r.Next(V.Count)])); } if(n%7==0) e2.FadeIn.Transition=new Effect(T[r.Next(T.Count)]);
+      Ver(r.NextDouble()*2.8,40); Ver(3.2+r.NextDouble()*1.6,40); var md=new Media(Ge[n%2==0?0:r.Next(Ge.Count)]); var e=vt.AddVideoEvent(Timecode.FromSeconds(9),Timecode.FromSeconds(2)); e.AddTake(md.GetVideoStreamByIndex(0)); Ver(9.2+r.NextDouble(),60); Ver(5+r.NextDouble()*2.5,30); vt.Events.Remove(e); }catch(Exception x){ L("falhas.txt","volta "+n+" "+x.Message); } }
+    L("voltas.txt",""+n); }
   public void FromVegas(Vegas vegas){ v=vegas; string modo=File.ReadAllText(B+@"..\modo.txt").Trim(); modoCena=modo.StartsWith("cena"); Avisos(); try{
       Espera(1500); P("lista"); var d=new Dictionary<string,PlugInNode>(); var o=new List<string>();
       Anda(v.Transitions,"transicao",d,o,0); Anda(v.VideoFX,"video",d,o,0); Anda(v.Generators,"gerador",d,o,0); Anda(v.AudioFX,"audio",d,o,0);
@@ -146,8 +173,13 @@ public class EntryPoint {
         for(int i=0;i<8;i++){ F2("diag_"+i,1+i*0.3); Espera(i<4?100:1500); } v.WaitForIdle(); F2("diag_8",1); v.Transport.CursorPosition=Timecode.FromSeconds(1); v.UpdateUI(); Espera(1500); P("s"); v.SaveSnapshot(B+@"..\fotos\diag_9.png",ImageFileFormat.PNG);
         foreach(Renderer r in v.Renderers){ string te=""; int nt=0; try{ foreach(RenderTemplate t in r.Templates){ nt++; if(nt<4) te+=" ["+t.Name+" ok="+t.IsValid()+"]"; } }catch(Exception x){ te=x.Message; } L("diag.txt",r.FileTypeName+" | "+r.FileExtension+" | "+nt+te); }
         L("res.txt","FIM"); v.Exit(); return; }
+      if(modo.StartsWith("novo ")){ Novo(d,o,modo.Substring(5)); L("res.txt","FIM"); v.Exit(); return; }
+      if(modo.StartsWith("quadro ")){ Quadro(d,o,int.Parse(modo.Substring(7))); L("res.txt","FIM"); v.Exit(); return; }
+      if(modo.StartsWith("curto ")){ pausa=500; int vz=int.Parse(modo.Substring(6)); for(int i=1;i<=vz;i++){ P("### vez "+i); m=null; try{ Vaza(d,o); }catch(Exception x){ L("falhas.txt","vez "+i+" "+passo+" "+x.GetType().Name+" "+x.Message); } L("voltas.txt",i+" "+DateTime.Now.ToString("HH:mm:ss")); } L("res.txt","FIM"); v.Exit(); return; }
       if(modo=="vaza"){ Vaza(d,o); L("res.txt","FIM"); v.Exit(); return; }
       if(modo=="cena exporta"){ Monta(); Ve(1); Som("exp1"); Ve(.5); Relogio(); L("res.txt","CENA"); return; }
+      if(modo.StartsWith("cena maos")){ Maos(d,o,modo.Length>10?modo.Substring(10):""); L("res.txt","CENA"); return; }
+      if(modo=="cena vitrine"){ Vitrine(d,o); L("res.txt","CENA"); return; }
       if(modo=="cena simples"){ Monta(); Ve(.5); Relogio(); L("res.txt","CENA"); return; }
       if(modo=="cena"){ Monta(); e2.FadeIn.Length=Timecode.FromSeconds(2); foreach(var k in o) if(d[k].Name=="Barn Door"||d[k].UniqueID.EndsWith("barndoor}")){ e2.FadeIn.Transition=new Effect(d[k]); break; } v.Transport.CursorPosition=Timecode.FromSeconds(4); v.UpdateUI(); L("res.txt","CENA"); return; }
       if(modo=="prova"||modo.StartsWith("so ")||modo.StartsWith("leve ")||modo.StartsWith("calma ")){ Monta(); F2("base_1",1); e2.FadeIn.Length=Timecode.FromSeconds(2); F2("base_37",3.7); F2("base_43",4.3); Som("base"); }

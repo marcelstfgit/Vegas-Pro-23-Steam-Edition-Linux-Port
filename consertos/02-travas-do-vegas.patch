@@ -111,7 +111,7 @@ index 6fbcbd1..53d4166 100644
          {
              TRACE( "calling handler %p (rec=%p, frame=%I64x context=%p, dispatch=%p)\n",
 diff --git a/dlls/ntdll/sync.c b/dlls/ntdll/sync.c
-index 18e61e4..ee3e595 100644
+index 18e61e4..4155620 100644
 --- a/dlls/ntdll/sync.c
 +++ b/dlls/ntdll/sync.c
 @@ -39,6 +39,7 @@
@@ -134,7 +134,7 @@ index 18e61e4..ee3e595 100644
      HANDLE sem = get_semaphore( crit );
  
      if (sem) return NtWaitForSingleObject( sem, FALSE, &time );
-@@ -293,12 +294,210 @@ NTSTATUS WINAPI RtlDeleteCriticalSection( RTL_CRITICAL_SECTION *crit )
+@@ -293,12 +294,273 @@ NTSTATUS WINAPI RtlDeleteCriticalSection( RTL_CRITICAL_SECTION *crit )
  }
  
  
@@ -144,6 +144,7 @@ index 18e61e4..ee3e595 100644
 + * vegas_stuck lists the threads that have been waiting for a critical section for half a second. */
 +static struct { LONG waiter; RTL_CRITICAL_SECTION *crit; } vegas_stuck[32];
 +static LONG vegas_stuck_count;
++static LONG vegas_lent;
 +
 +static void vegas_set_stuck( RTL_CRITICAL_SECTION *crit )
 +{
@@ -186,10 +187,59 @@ index 18e61e4..ee3e595 100644
 +    return depth && thread == tid;
 +}
 +
++/* Is the thread asleep in an unlimited wait made directly by the exe? Return its stack pointer then. */
++static ULONG_PTR vegas_sleeping( LONG thread )
++{
++    ULONG_PTR sp = 0;
++#ifdef __x86_64__
++    IMAGE_NT_HEADERS *nt = RtlImageNtHeader( NtCurrentTeb()->Peb->ImageBaseAddress );
++    BYTE *exe = (BYTE *)NtCurrentTeb()->Peb->ImageBaseAddress;
++    OBJECT_ATTRIBUTES attr = { .Length = sizeof(attr) };
++    CLIENT_ID id = { .UniqueThread = ULongToHandle( thread ) };
++    CONTEXT context = { .ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER };
++    RUNTIME_FUNCTION *func;
++    ULONG_PTR base, frame;
++    HANDLE handle;
++    void *data;
++    int i;
++
++    if (NtOpenThread( &handle, THREAD_GET_CONTEXT, &attr, &id )) return 0;
++    if (!NtGetContextThread( handle, &context ) &&
++        (context.Rip - (ULONG_PTR)NtSignalAndWaitForSingleObject < 0x20 ||
++         context.Rip - (ULONG_PTR)NtWaitForSingleObject < 0x20))
++    {
++        ULONG_PTR start = context.Rsp;
++
++        __TRY
++        {
++            /* the system call, kernelbase, then the exe */
++            for (i = 0; i < 2; i++)
++            {
++                if (!(func = RtlLookupFunctionEntry( context.Rip, &base, NULL )))
++                {
++                    context.Rip = *(ULONG64 *)context.Rsp;
++                    context.Rsp += sizeof(ULONG64);
++                }
++                else RtlVirtualUnwind( UNW_FLAG_NHANDLER, base, context.Rip, func, &context, &data, &frame, NULL );
++            }
++            if (context.Rip - (ULONG_PTR)exe < nt->OptionalHeader.SizeOfImage) sp = start;
++        }
++        __EXCEPT_ALL
++        {
++        }
++        __ENDTRY
++    }
++    NtClose( handle );
++#endif
++    return sp;
++}
++
 +/* Another VEGAS Pro deadlock: a render thread holds the image pool and waits for the recursive mutex
 + * of the GPU context, while an effect renders with that mutex and waits for the image pool. The thread
-+ * with the mutex sleeps until we leave the pool, so enter it as a recursion of that thread. */
-+static BOOL vegas_borrow_mutex( RTL_SRWLOCK *lock, const BYTE *ret )
++ * with the mutex sleeps until we leave the pool, so enter it as a recursion of that thread.
++ * Same when the thread with the mutex sleeps until a render thread, like us, hands it a frame. It has to
++ * be found asleep at the same place twice in a row, sp keeps it between the calls. */
++static BOOL vegas_borrow_mutex( RTL_SRWLOCK *lock, const BYTE *ret, ULONG_PTR *sp )
 +{
 +#ifdef __x86_64__
 +    /* _Mtx_lock in msvcp140: lea rsi,[rbx+48h]; cmp [rsi],ebp; je; lea rcx,[rbx+10h]; call [AcquireSRWLockExclusive] */
@@ -200,8 +250,21 @@ index 18e61e4..ee3e595 100644
 +    C_ASSERT( offsetof( typeof(*mutex), lock ) == 0x10 && offsetof( typeof(*mutex), thread ) == 0x48 );
 +    if (memcmp( ret - 18, lock_code, sizeof(lock_code) ) || memcmp( ret - 10, call_code, sizeof(call_code) )) return FALSE;
 +    mutex = CONTAINING_RECORD( lock, typeof(*mutex), lock );
-+    if (!(mutex->type & 0x100 /* _Mtx_recursive */) || mutex->count <= 0 || !vegas_waits_for_us( mutex->thread )) return FALSE;
-+    ERR( "VEGAS: thread %04lx has the GPU mutex and waits for us, sharing it\n", mutex->thread );
++    if (!(mutex->type & 0x100 /* _Mtx_recursive */)) return FALSE;
++    if (mutex->count > 0 && vegas_stuck_count && vegas_waits_for_us( mutex->thread ))
++        ERR( "VEGAS: thread %04lx has the GPU mutex and waits for us, sharing it\n", mutex->thread );
++    else
++    {
++        LONG thread = mutex->thread, held = mutex->count;
++        ULONG_PTR prev = *sp;
++
++        if (!thread || thread == GetCurrentThreadId()) return FALSE;
++        if (!(*sp = vegas_sleeping( thread )) || *sp != prev || mutex->thread != thread || mutex->count != held) return FALSE;
++        if (InterlockedIncrement( &vegas_lent ) <= 50)
++            ERR( "VEGAS: thread %04lx has the GPU mutex (%ld) and sleeps, %s it\n", thread, held, held > 0 ? "sharing" : "taking" );
++        /* unlocked once too often, it would never be free again */
++        if (held <= 0) mutex->count = 0;
++    }
 +    return TRUE;
 +#else
 +    return FALSE;
@@ -275,7 +338,7 @@ index 18e61e4..ee3e595 100644
 +    if (!tries) return;
 +
 +    if (InterlockedIncrement( &count ) <= 50)
-+        ERR( "VEGAS: the project is held by a thread that waits for us, not waiting for it (%p)\n", ret );
++        ERR( "VEGAS: the project %p is held by a thread that waits for us, not waiting for it (%p)\n", lock, ret );
 +    InterlockedDecrement( (LONG *)(lock + 0x48) );
 +    *tries = 1;
 +    context.Rip = (ULONG64)next;
@@ -346,7 +409,7 @@ index 18e61e4..ee3e595 100644
  
      /* Don't allow blocking on a critical section during process termination */
      if (RtlDllShutdownInProgress())
-@@ -310,15 +509,22 @@ NTSTATUS WINAPI RtlpWaitForCriticalSection( RTL_CRITICAL_SECTION *crit )
+@@ -310,15 +572,22 @@ NTSTATUS WINAPI RtlpWaitForCriticalSection( RTL_CRITICAL_SECTION *crit )
  
      for (;;)
      {
@@ -370,7 +433,7 @@ index 18e61e4..ee3e595 100644
      }
      if (crit_section_has_debuginfo( crit )) crit->DebugInfo->ContentionCount++;
      return STATUS_SUCCESS;
-@@ -346,10 +552,7 @@ NTSTATUS WINAPI RtlpUnWaitCriticalSection( RTL_CRITICAL_SECTION *crit )
+@@ -346,10 +615,7 @@ NTSTATUS WINAPI RtlpUnWaitCriticalSection( RTL_CRITICAL_SECTION *crit )
  }
  
  
@@ -382,7 +445,7 @@ index 18e61e4..ee3e595 100644
  {
      if (crit->SpinCount)
      {
-@@ -387,6 +590,15 @@ done:
+@@ -387,6 +653,15 @@ done:
  }
  
  
@@ -398,7 +461,7 @@ index 18e61e4..ee3e595 100644
  /******************************************************************************
   *      RtlTryEnterCriticalSection   (NTDLL.@)
   */
-@@ -447,6 +659,7 @@ NTSTATUS WINAPI RtlLeaveCriticalSection( RTL_CRITICAL_SECTION *crit )
+@@ -447,6 +722,7 @@ NTSTATUS WINAPI RtlLeaveCriticalSection( RTL_CRITICAL_SECTION *crit )
              RtlpUnWaitCriticalSection( crit );
          }
      }
@@ -406,19 +469,30 @@ index 18e61e4..ee3e595 100644
      return STATUS_SUCCESS;
  }
  
-@@ -543,6 +756,18 @@ void WINAPI RtlAcquireSRWLockExclusive( RTL_SRWLOCK *lock )
+@@ -515,6 +791,8 @@ void WINAPI RtlInitializeSRWLock( RTL_SRWLOCK *lock )
+ void WINAPI RtlAcquireSRWLockExclusive( RTL_SRWLOCK *lock )
+ {
+     union { RTL_SRWLOCK *rtl; struct srw_lock *s; LONG *l; } u = { lock };
++    BOOL waited = FALSE;
++    ULONG_PTR sp = 0;
+ 
+     InterlockedExchangeAdd16( &u.s->exclusive_waiters, 2 );
+ 
+@@ -543,6 +821,20 @@ void WINAPI RtlAcquireSRWLockExclusive( RTL_SRWLOCK *lock )
          } while (InterlockedCompareExchange( u.l, new.l, old.l ) != old.l);
  
          if (!wait) return;
 +        if (vegas_hack)
 +        {
-+            LARGE_INTEGER timeout = { .QuadPart = -200 * (LONGLONG)10000 };
++            /* once it has happened it will happen again, look sooner then */
++            LARGE_INTEGER timeout = { .QuadPart = (vegas_lent ? -30 : -200) * (LONGLONG)10000 };
 +
-+            if (vegas_stuck_count && vegas_borrow_mutex( lock, __builtin_return_address(0) ))
++            if ((vegas_stuck_count || waited) && vegas_borrow_mutex( lock, __builtin_return_address(0), &sp ))
 +            {
 +                InterlockedExchangeAdd16( &u.s->exclusive_waiters, -2 );
 +                return;
 +            }
++            waited = TRUE;
 +            RtlWaitOnAddress( &u.s->owners, &new.s.owners, sizeof(short), &timeout );
 +            continue;
 +        }

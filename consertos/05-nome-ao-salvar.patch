@@ -1,0 +1,18 @@
+diff --git a/dlls/comdlg32/filedlg.c b/dlls/comdlg32/filedlg.c
+index 9d57375..8c9f554 100644
+--- a/dlls/comdlg32/filedlg.c
++++ b/dlls/comdlg32/filedlg.c
+@@ -1376,6 +1376,13 @@ INT_PTR CALLBACK FileOpenDlgProc95(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
+          if(fodInfos->ofnInfos->Flags & OFN_EXPLORER)
+              SendCustomDlgNotificationMessage(hwnd,CDN_SELCHANGE);
+ 
++         /* the application's own controls must not keep the initial focus */
++         if (fodInfos->DlgInfos.hwndCustomDlg && IsChild( fodInfos->DlgInfos.hwndCustomDlg, GetFocus() ))
++         {
++             SetFocus( fodInfos->DlgInfos.hwndFileName );
++             SendMessageW( fodInfos->DlgInfos.hwndFileName, EM_SETSEL, 0, -1 );
++         }
++
+          return 0;
+        }
+     case WM_SIZE:

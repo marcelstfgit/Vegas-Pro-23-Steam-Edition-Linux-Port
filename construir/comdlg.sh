@@ -1,0 +1,1 @@
+mkdir -p /b/saida; cd /b/o && make -j4 dlls/comdlg32/all > /b/make.log 2>&1; echo saida $?; grep -E "error|Error|warning" /b/make.log | head -5; cp dlls/comdlg32/x86_64-windows/comdlg32.dll /b/saida/ && x86_64-w64-mingw32-strip --strip-debug /b/saida/comdlg32.dll; ls -la /b/saida
