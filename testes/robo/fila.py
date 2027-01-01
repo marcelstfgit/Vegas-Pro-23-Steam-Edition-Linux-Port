@@ -3,10 +3,10 @@
 import os,re,sys,json,glob,time,shutil,hashlib,subprocess,datetime
 H=os.path.expanduser('~'); K=H+'/.local/state/vegas23'; M=K+'/mesa'; S=M+'/saida'; W=K+'/proton-ensaio/files/lib/wine'
 Q=M+'/quebras.json'; EST=M+'/estado.json'; REL=M+'/relatorio.md'; PARE=M+'/pare-fila'
-PECAS=['x86_64-windows/ntdll.dll','x86_64-windows/opencl.dll','x86_64-unix/opencl.so']
+PECAS=['x86_64-windows/ntdll.dll','x86_64-windows/opencl.dll','x86_64-unix/opencl.so','x86_64-unix/winepulse.so']
 longa=[(f'Rodada longa {a} a {a+9}',f'mistura {a} {a+9}',60) for a in range(17,67,10)]
-PLANOS={'rapido':[('Congelamento 1','vaza',30),('Sequência da Squeeze','mistura 37 43',60)],
- 'completo':[('AI Z-Depth','so AI Z-Depth',115),('AI Smart Mask','so AI Smart Mask 2.0',115)]+[(f'Congelamento {i}','vaza',30) for i in range(1,7)]+longa+[('Sequência da Squeeze','mistura 37 43',60)]}
+PLANOS={'rapido':[('Tocar depois de exportar','tocar exporta2',60),('Congelamento 1','vaza',30),('Sequência da Squeeze','mistura 37 43',60)],
+ 'completo':[('Tocar depois de exportar','tocar exporta2',60),('AI Z-Depth','so AI Z-Depth',115),('AI Smart Mask','so AI Smart Mask 2.0',115)]+[(f'Congelamento {i}','vaza',30) for i in range(1,7)]+longa+[('Sequência da Squeeze','mistura 37 43',60)]}
 def sh(*a,**k): return subprocess.run(a,capture_output=True,text=True,**k)
 def ler(f):
     try: return open(f,encoding='utf-8',errors='replace').read().splitlines()
@@ -103,7 +103,7 @@ def avalia(nome,dest,seg):
         v=q.setdefault(sig,dict(tipo=tipo,passo=passo,etapa=nome,vezes=0,quadros=fr,provas=d)); v['vezes']+=1; v['ultima']=time.strftime('%d/%m/%Y %H:%M')
         if v.get('tarefa','sem registro')=='sem registro': v['tarefa']=registra(sig,v)
         grava(Q,q)
-    erros=[r for r in R if r.startswith(('ERRO|','GERAL|'))]; ok=sum(r.startswith('OK|') for r in R)
+    erros=[r for r in R if r.startswith(('ERRO|','GERAL|','AVISO|'))]+[l for l in ler(dest+'/tocar.txt') if 'NAO tocou' in l]; ok=sum(r.startswith('OK|') for r in R)
     ant=None; pior=(0,'')
     for l in P:
         try: h=datetime.datetime.strptime(l[:12],'%H:%M:%S.%f')
@@ -115,7 +115,7 @@ def avalia(nome,dest,seg):
     logs=[dest+'/steam-4006040.log']+glob.glob(dest+'/trava*/steam-4006040.log')
     des=max([sum('VEGAS: ' in l and 'err:' in l for l in ler(f)) for f in logs] or [0])
     fim='FIM' in R[-1:]
-    res='passou' if fim and not ruins and not erros else (f'{ruins} quebra(s)' if ruins else (f'{len(erros)} erro(s) do robô' if erros else 'não terminou'))
+    res='passou' if fim and not ruins and not erros else (f'{ruins} quebra(s)' if ruins else (f'{len(erros)} erro(s) ou aviso(s)' if erros else 'não terminou'))
     if ruins and not novas: res+=', já conhecida sem o conserto'
     if ok and res=='passou': res+=f', {ok} de {ok}'
     if res.startswith('passou'):

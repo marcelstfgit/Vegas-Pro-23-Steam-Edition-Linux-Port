@@ -1,0 +1,3 @@
+rpm -q pulseaudio-libs-devel systemd-devel systemd-devel >/dev/null || dnf -y -q install pulseaudio-libs-devel >/b/dnf.log 2>&1 || { tail -3 /b/dnf.log; exit 1; }
+cd /b/o; ls dlls/ntdll/ntdll.so || exit 1
+gcc -m64 -c -o /b/pulse.o ../src/dlls/winepulse.drv/pulse.c -Iinclude -I../src/include -I../src/dlls/winepulse.drv -D__WINESRC__ -DWINE_UNIX_LIB -D_REENTRANT -fPIC -fvisibility=hidden -fno-stack-protector -fno-strict-aliasing -Wall -g -O2 -fcf-protection=none && gcc -m64 -o /b/winepulse.so -shared -Wl,-Bsymbolic -Wl,-soname,winepulse.so -Wl,-z,defs /b/pulse.o dlls/ntdll/ntdll.so -lpulse -ludev -lpthread -lm && strip --strip-debug /b/winepulse.so; echo saida $?; ls -la /b/winepulse.so; nm -D /b/winepulse.so | grep -E " [TDBR] "

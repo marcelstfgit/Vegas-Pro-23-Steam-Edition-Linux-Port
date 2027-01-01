@@ -1,0 +1,46 @@
+diff --git a/dlls/winepulse.drv/pulse.c b/dlls/winepulse.drv/pulse.c
+--- a/dlls/winepulse.drv/pulse.c
++++ b/dlls/winepulse.drv/pulse.c
+@@ -743,6 +743,7 @@
+ {
+     if (!i || !i->name || !i->name[0])
+         return;
++    if (userdata && i->monitor_of_sink == PA_INVALID_INDEX) *(BOOL *)userdata = TRUE;
+     pulse_add_device(&g_phys_sources, i->proplist, i->index,
+         (i->monitor_of_sink == PA_INVALID_INDEX) ? Microphone : LineLevel, 0, i->name, i->description);
+ }
+@@ -915,6 +916,7 @@
+     struct test_connect_params *params = args;
+     PhysDevice *dev;
+     pa_operation *o;
++    BOOL has_source = FALSE;
+     int ret;
+     char *name = wstr_to_str(params->name);
+ 
+@@ -976,7 +978,7 @@
+         pa_operation_unref(o);
+     }
+ 
+-    o = pa_context_get_source_info_list(pulse_ctx, &pulse_phys_sources_cb, NULL);
++    o = pa_context_get_source_info_list(pulse_ctx, &pulse_phys_sources_cb, &has_source);
+     if (o) {
+         while (pa_mainloop_iterate(pulse_ml, 1, &ret) >= 0 &&
+                 pa_operation_get_state(o) == PA_OPERATION_RUNNING)
+@@ -984,6 +986,17 @@
+         pa_operation_unref(o);
+     }
+ 
++    /* Without a real source the default input can't be opened. VEGAS keeps the
++     * whole sound closed when that happens, so don't offer it. */
++    if (!has_source)
++    {
++        dev = LIST_ENTRY(list_head(&g_phys_sources), PhysDevice, entry);
++        TRACE("no capture device, removing %s\n", debugstr_w(dev->name));
++        list_remove(&dev->entry);
++        free(dev->name);
++        free(dev);
++    }
++
+     LIST_FOR_EACH_ENTRY(dev, &g_phys_speakers, PhysDevice, entry) {
+         pulse_probe_settings(1, dev->pulse_name, &dev->fmt, &dev->def_period, &dev->min_period);
+     }
